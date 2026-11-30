@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ thread.title }} — Diskusi Space{% endblock %}
+
+{% block content %}
+<div style="max-width:760px; margin:28px auto; padding:0 24px;">
+    <a href="/spaces/{{ space.id }}?tab=discussion" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Tab Discussion</a>
+
+    <!-- Thread Utama -->
+    <div class="card" style="padding:24px; margin-top:12px; margin-bottom:20px;">
+        <h1 style="font-size:22px; font-weight:700; margin:0 0 8px;">{{ thread.title }}</h1>
+        <p style="font-size:12px; color:var(--color-secondary); margin:0 0 16px;">
+            Oleh <strong>{{ thread_author_name }}</strong> • {{ thread.created_at.strftime('%d %b %Y, %H:%M') }}
+        </p>
+        <div class="divider" style="margin-bottom:16px;"></div>
+        <p style="font-size:15px; line-height:1.6; margin:0; white-space:pre-line;">{{ thread.body }}</p>
+    </div>
+
+    <!-- Daftar Balasan -->
+    <h2 style="font-size:16px; font-weight:700; margin:0 0 12px;">Balasan ({{ replies|length }})</h2>
+    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:24px;">
+        {% for rep in replies %}
+        <div class="card" style="padding:16px 20px;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--color-secondary); margin-bottom:8px;">
+                <strong>{{ rep.display_name }}</strong>
+                <span>{{ rep.created_at.strftime('%d %b %Y, %H:%M') }}</span>
+            </div>
+            <p style="font-size:14px; margin:0; line-height:1.5; white-space:pre-line;">{{ rep.body }}</p>
+        </div>
+        {% else %}
+        <p style="font-size:13px; color:var(--color-secondary);">Belum ada balasan.</p>
+        {% endfor %}
+    </div>
+
+    <!-- Form Tambah Balasan -->
+    <div class="card" style="padding:20px;">
+        <h3 style="font-size:15px; font-weight:700; margin:0 0 12px;">Tulis Balasan</h3>
+        <form method="post" action="/spaces/{{ space.id }}/threads/{{ thread.id }}/reply" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="input-field">
+                <textarea name="body" rows="3" placeholder="Tulis tanggapanmu..." required></textarea>
+            </div>
+            {% if space.anonymity_mode.value == 'USER_CHOICE' %}
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+                <input type="checkbox" name="is_anonymous" value="true" />
+                <span>Balas sebagai anonim ({{ session_user.anonymous_alias or 'Anonim' }})</span>
+            </label>
+            {% endif %}
+            <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start;">Kirim Balasan</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
