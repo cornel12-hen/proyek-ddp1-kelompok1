@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Hasil Quiz — {{ quiz.title }}{% endblock %}
+
+{% block content %}
+<div style="max-width:720px; margin:32px auto; padding:0 24px;">
+    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
+
+    <div class="card" style="padding:28px; margin-top:12px; margin-bottom:20px; text-align:center;">
+        <span class="tag tag-green" style="margin-bottom:10px;">Quiz Selesai</span>
+        <h1 style="font-size:22px; font-weight:700; margin:0 0 8px;">{{ quiz.title }}</h1>
+        <div style="font-size:36px; font-weight:700; color:var(--color-orange); margin:12px 0;">
+            {{ submission.total_score }} <span style="font-size:16px; color:var(--color-secondary); font-weight:500;">/ {{ max_score }} Poin</span>
+        </div>
+        <p style="font-size:12px; color:var(--color-secondary); margin:0;">Dikumpulkan pada {{ submission.submitted_at.strftime('%d %b %Y, %H:%M') }}</p>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:12px;">
+        {% for q in questions %}
+        {% set q_idx = loop.index0|string %}
+        <div class="card" style="padding:18px 20px;">
+            <p style="font-size:14px; font-weight:700; margin:0 0 10px;">{{ loop.index }}. {{ q.question }}</p>
+            {% if q.classified_type == 'ESSAY' %}
+            <p style="font-size:13px; color:var(--color-secondary); margin:0;">Jawabanmu: <strong>{{ user_answers.get(q_idx) or '-' }}</strong></p>
+            {% else %}
+            <ul style="margin:0; padding-left:18px; font-size:13px;">
+                {% for ans in q.answers %}
+                <li style="margin-bottom:4px; {% if ans.mark > 0 %}color:var(--color-success); font-weight:600;{% endif %}">
+                    {{ ans.text }} {% if ans.mark > 0 %}(+{{ ans.mark }} poin){% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

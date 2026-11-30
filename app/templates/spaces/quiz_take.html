@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ quiz.title }} — Quiz{% endblock %}
+
+{% block content %}
+<div style="max-width:720px; margin:32px auto; padding:0 24px;">
+    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Batal & Kembali</a>
+
+    <div class="card" style="padding:24px; margin-top:12px; margin-bottom:20px;">
+        <h1 style="font-size:22px; font-weight:700; margin:0 0 6px;">{{ quiz.title }}</h1>
+        <p style="font-size:14px; color:var(--color-secondary); margin:0;">{{ quiz.description or 'Jawab seluruh pertanyaan berikut dengan teliti.' }}</p>
+    </div>
+
+    <form method="post" action="/spaces/{{ space.id }}/quizzes/{{ quiz.id }}/submit" style="display:flex; flex-direction:column; gap:16px;">
+        {% for q in questions %}
+        {% set q_idx = loop.index0 %}
+        <div class="card" style="padding:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <span style="font-size:12px; font-weight:700; color:var(--color-orange);">SOAL #{{ loop.index }}</span>
+                <span class="tag tag-gray">{{ q.classified_type }}</span>
+            </div>
+            <p style="font-size:15px; font-weight:600; margin:0 0 14px;">{{ q.question }}</p>
+
+            {% if q.classified_type == 'ESSAY' %}
+            <div class="input-field">
+                <textarea name="q_{{ q_idx }}" rows="3" placeholder="Tulis jawaban esai kamu..."></textarea>
+            </div>
+            {% elif q.classified_type == 'MULTIPLE_CHOICE' %}
+            <div style="display:flex; flex-direction:column; gap:8px;">
+                {% for ans in q.answers %}
+                <label class="quiz-option">
+                    <input type="checkbox" name="q_{{ q_idx }}" value="{{ loop.index0 }}" />
+                    <span>{{ ans.text }}</span>
+                </label>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div style="display:flex; flex-direction:column; gap:8px;">
+                {% for ans in q.answers %}
+                <label class="quiz-option">
+                    <input type="radio" name="q_{{ q_idx }}" value="{{ loop.index0 }}" required />
+                    <span>{{ ans.text }}</span>
+                </label>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
+
+        <button type="submit" class="btn btn-primary btn-lg" style="justify-content:center;">Kumpulkan Jawaban</button>
+    </form>
+</div>
+{% endblock %}
