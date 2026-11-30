@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Buat Quiz — {{ space.title }}{% endblock %}
+
+{% block content %}
+<div style="max-width:680px; margin:32px auto; padding:0 24px;">
+    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
+    <div class="card" style="padding:28px; margin-top:12px;">
+        <h1 style="font-size:20px; font-weight:700; margin:0 0 16px;">Buat Quiz Checkpoint</h1>
+
+        {% if error %}
+        <div style="background:#FEF2F2; color:var(--color-red); padding:10px 14px; border-radius:var(--radius-md); font-size:13px; margin-bottom:16px;">{{ error }}</div>
+        {% endif %}
+
+        <form method="post" action="/spaces/{{ space.id }}/quizzes/create" style="display:flex; flex-direction:column; gap:16px;">
+            <div>
+                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Quiz *</label>
+                <div class="input-field">
+                    <input type="text" name="title" placeholder="Contoh: Checkpoint Pekan 4 - Fungsi & Rekursi" required />
+                </div>
+            </div>
+
+            <div>
+                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Deskripsi</label>
+                <div class="input-field">
+                    <input type="text" name="description" placeholder="Instruksi singkat pengerjaan..." />
+                </div>
+            </div>
+
+            <div>
+                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Tipe Quiz</label>
+                <div class="input-field">
+                    <select name="quiz_type">
+                        <option value="NATIVE">NATIVE (Kerjakan langsung di web dengan soal JSON)</option>
+                        <option value="EXTERNAL">EXTERNAL (Tautan ke Google Form / Quizizz)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div>
+                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Link Eksternal (Jika pilih EXTERNAL)</label>
+                <div class="input-field">
+                    <input type="url" name="external_url" placeholder="https://forms.gle/..." />
+                </div>
+            </div>
+
+            <div>
+                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Daftar Soal JSON (Jika pilih NATIVE)</label>
+                <div class="input-field">
+                    <textarea name="questions_json" rows="10" style="font-family:monospace; font-size:12px;">{{ sample_json }}</textarea>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-md" style="justify-content:center;">Simpan Quiz</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
