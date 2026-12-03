@@ -74,7 +74,7 @@ def login_google(request: Request):
 
     # URL callback setelah Google selesai — harus sama dengan yang didaftarkan
     # di Google Cloud Console dan Supabase Auth settings
-    base_url = str(request.base_url).rstrip("/")
+    base_url = os.getenv("APP_URL", str(request.base_url).rstrip("/"))
     redirect_url = f"{base_url}/auth/callback"
 
     response = supabase.auth.sign_in_with_oauth({
