@@ -1,9 +1,17 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-default-theme="{% if session_user %}dark{% else %}light{% endif %}">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{% block title %}Collaborative Learning Space{% endblock %}</title>
+        <script>
+        (function () {
+            var saved = null;
+            try { saved = localStorage.getItem('cls-theme'); } catch (e) {}
+            var root = document.documentElement;
+            root.dataset.theme = (saved === 'light' || saved === 'dark') ? saved : root.dataset.defaultTheme;
+        })();
+    </script>
 
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -121,6 +129,45 @@
 
         /* Notif dot */
         .notif-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-red); display: inline-block; }
+            /* ═══ Dark mode: aktif otomatis saat user sudah login ═══ */
+        html[data-theme="dark"] {
+            color-scheme: dark;
+            --color-ink:       #FFFFFF;
+            --color-cream:     #0A0A0A;
+            --color-soft:      #000000;
+            --color-secondary: #C8C8C8;
+            --color-border:    #2E2E2E;
+            --color-success:   #5FD39A;
+            --color-red:       #FF6B6B;
+            --surface:         #121212;
+        }
+        html[data-theme="dark"] .card,
+        html[data-theme="dark"] .quiz-option,
+        html[data-theme="dark"] [style*="background:#fff"],
+        html[data-theme="dark"] [style*="background: #fff"] { background: var(--surface) !important; }
+        html[data-theme="dark"] .input-field,
+        html[data-theme="dark"] .search-bar { background: #161616; }
+        html[data-theme="dark"] ::placeholder { color: #8C8C8C; }
+        html[data-theme="dark"] .tag-subject { background: rgba(232,66,15,.18); }
+        html[data-theme="dark"] .tag-green   { background: rgba(95,211,154,.16); }
+        html[data-theme="dark"] .tag-gray    { background: #1A1A1A; }
+        html[data-theme="dark"] .btn-secondary:hover,
+        html[data-theme="dark"] .nav-link:hover,
+        html[data-theme="dark"] .nav-link.active,
+        html[data-theme="dark"] .upvote-btn:hover { background: rgba(232,66,15,.16); }
+        html[data-theme="dark"] .btn-ghost:hover { background: rgba(255,255,255,.08); }
+        html[data-theme="dark"] a[href="/logout"]:hover { background: rgba(255,107,107,.15) !important; }
+            /* ═══ Tombol ganti tema ═══ */
+        .theme-btn { display: inline-flex; align-items: center; justify-content: center;
+                     width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
+                     background: transparent; color: var(--color-ink);
+                     border: 1px solid var(--color-border);
+                     transition: transform .25s cubic-bezier(.34,1.56,.64,1), background .15s, border-color .15s; }
+        .theme-btn:hover { transform: rotate(18deg) scale(1.08); border-color: var(--color-orange); color: var(--color-orange); }
+        .theme-btn:active { transform: scale(.92); }
+        .theme-btn .icon-moon { display: none; }
+        html[data-theme="dark"] .theme-btn .icon-sun  { display: none; }
+        html[data-theme="dark"] .theme-btn .icon-moon { display: inline; }{}
     </style>
     {% block head %}{% endblock %}
 </head>
@@ -149,6 +196,10 @@
 
         <!-- User menu -->
         <div style="display:flex; align-items:center; gap:10px;">
+                        <button type="button" class="theme-btn" onclick="toggleTheme()" aria-label="Ganti tema terang atau gelap" title="Ganti tema">
+                <svg class="icon-sun" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+                <svg class="icon-moon" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+            </button>
             {% if session_user %}
             <div style="position:relative;" class="user-menu-wrapper">
                 <button onclick="document.getElementById('user-dropdown').classList.toggle('hidden')"
@@ -198,6 +249,11 @@
 
 {% block scripts %}{% endblock %}
 <script>
+        function toggleTheme() {
+        var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('cls-theme', next); } catch (e) {}
+    }
     // Close dropdown on outside click
     document.addEventListener('click', function(e) {
         const wrapper = document.querySelector('.user-menu-wrapper');
