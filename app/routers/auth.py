@@ -62,25 +62,47 @@ def _find_or_create_user(db: Session, email: str, full_name: str) -> User:
 # GOOGLE OAUTH
 # ═══════════════════════════════════════════
 
+# @router.get("/login/google")
+# def login_google(request: Request):
+#     """
+#     Redirect ke halaman login Google via Supabase OAuth.
+#     Supabase yang mengurus komunikasi dengan Google.
+#     """
+#     if not supabase:
+#         return RedirectResponse(url="/login", status_code=302)
+
+#     redirect_url = os.getenv(
+#         "OAUTH_REDIRECT_URL",
+#         str(request.base_url).rstrip("/") + "/auth/callback"
+#     )
+
+#     response = supabase.auth.sign_in_with_oauth({
+#         "provider": "google",
+#         "options": {"redirect_to": redirect_url},
+#     })
+#     return RedirectResponse(url=response.url)
+
 @router.get("/login/google")
 def login_google(request: Request):
-    """
-    Redirect ke halaman login Google via Supabase OAuth.
-    Supabase yang mengurus komunikasi dengan Google.
-    """
     if not supabase:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Ambil dari env agar selalu https dan tidak bergantung request.base_url
     redirect_url = os.getenv(
         "OAUTH_REDIRECT_URL",
         str(request.base_url).rstrip("/") + "/auth/callback"
     )
 
+    # Temporary debug — hapus setelah masalah selesai
+    print(f"DEBUG redirect_url: {redirect_url}", flush=True)
+
     response = supabase.auth.sign_in_with_oauth({
         "provider": "google",
         "options": {"redirect_to": redirect_url},
     })
+
+    # Temporary debug
+    print(f"DEBUG oauth url: {response.url}", flush=True)
+
     return RedirectResponse(url=response.url)
 
 
