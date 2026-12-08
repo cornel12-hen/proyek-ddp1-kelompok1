@@ -8,10 +8,12 @@ Router untuk Forum Publik (Public QnA):
 - GET  /qna/{question_id}        → Detail thread (pertanyaan + semua jawaban)
 - POST /qna/{question_id}/reply  → Tambah jawaban ke thread
 - POST /qna/upvote               → Toggle upvote (HTMX endpoint)
+- GET/POST /qna/report-*         → Formulir & pengiriman laporan (HTMX endpoint)
 """
 
+import html
 import json
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -19,9 +21,10 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import PublicQuestion, PublicReply, Upvote, TargetType, User
+from app.models import PublicQuestion, PublicReply, Upvote, Report, TargetType, User
 from app.services.search_engine import search_questions
 from app.services.identity_service import generate_alias
+from app.services.email_service import send_report_email
 
 router = APIRouter(prefix="/qna", tags=["Public QnA"])
 templates = Jinja2Templates(directory="app/templates")
@@ -50,18 +53,11 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
              sort: str = "recent", db: Session = Depends(get_db)):
     """
     Feed forum publik dengan pencarian BM25, filter tag, dan sorting.
-
-    Parameters
-    ----------
-    q    : kata kunci pencarian (BM25)
-    tag  : filter berdasarkan tag topik
-    sort : 'recent' (default) atau 'popular'
     """
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Filter tag dan sorting di level database
     query = db.query(PublicQuestion)
     if tag:
         query = query.filter(PublicQuestion.topic_tag.ilike(f"%{tag}%"))
@@ -74,14 +70,20 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
 
     all_questions = query.all()
 
-    # Siapkan data untuk template
+    # Ambil semua ID pertanyaan yang sudah pernah dilaporkan oleh user ini
+    reported_q_ids = {
+        r.target_id for r in db.query(Report.target_id).filter(
+            Report.reporter_id == user.id,
+            Report.target_type == "question",
+        ).all()
+    }
+
     questions_data = []
     for ques in all_questions:
         author = db.query(User).filter(User.id == ques.author_id).first()
         display = _display_name(author, ques.is_anonymous) if author else "Pengguna Tidak Dikenal"
         reply_count = db.query(PublicReply).filter(PublicReply.question_id == ques.id).count()
 
-        # Cek apakah user sudah upvote
         has_upvoted = db.query(Upvote).filter(
             Upvote.user_id == user.id,
             Upvote.target_type == TargetType.QUESTION,
@@ -96,16 +98,16 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
             "display_name": display,
             "upvote_count": ques.upvote_count,
             "has_upvoted": has_upvoted,
+            "has_reported": ques.id in reported_q_ids,
+            "is_owner": ques.author_id == user.id,
             "reply_count": reply_count,
             "created_at": ques.created_at,
         })
 
-    # Pencarian BM25 jika ada kata kunci
     if q.strip():
         scored = search_questions(q, questions_data)
         questions_data = [item for item, score in scored if score > 0]
 
-    # Tag paling sering dipakai, untuk chip filter
     popular_tags = [
         row.topic_tag for row in
         db.query(PublicQuestion.topic_tag, func.count(PublicQuestion.id))
@@ -185,21 +187,31 @@ def thread_detail(question_id: int, request: Request, db: Session = Depends(get_
     if not question:
         return RedirectResponse(url="/qna", status_code=302)
 
-    # Resolve display name untuk pertanyaan
     author = db.query(User).filter(User.id == question.author_id).first()
     q_display = _display_name(author, question.is_anonymous) if author else "Pengguna Tidak Dikenal"
 
-    # Check upvote status for question
     q_upvoted = db.query(Upvote).filter(
         Upvote.user_id == user.id,
         Upvote.target_type == TargetType.QUESTION,
         Upvote.target_id == question.id,
     ).first() is not None
 
-    # Take all the answer
+    q_reported = db.query(Report).filter(
+        Report.reporter_id == user.id,
+        Report.target_type == "question",
+        Report.target_id == question.id,
+    ).first() is not None
+
     replies_raw = db.query(PublicReply).filter(
         PublicReply.question_id == question_id
     ).order_by(PublicReply.upvote_count.desc(), PublicReply.created_at.asc()).all()
+
+    reported_reply_ids = {
+        r.target_id for r in db.query(Report.target_id).filter(
+            Report.reporter_id == user.id,
+            Report.target_type == "reply",
+        ).all()
+    }
 
     replies_data = []
     for rep in replies_raw:
@@ -216,6 +228,8 @@ def thread_detail(question_id: int, request: Request, db: Session = Depends(get_
             "display_name": rep_display,
             "upvote_count": rep.upvote_count,
             "has_upvoted": rep_upvoted,
+            "has_reported": rep.id in reported_reply_ids,
+            "is_owner": rep.author_id == user.id,
             "created_at": rep.created_at,
             "is_anonymous": rep.is_anonymous,
         })
@@ -226,6 +240,8 @@ def thread_detail(question_id: int, request: Request, db: Session = Depends(get_
         "question": question,
         "q_display": q_display,
         "q_upvoted": q_upvoted,
+        "q_reported": q_reported,
+        "q_is_owner": question.author_id == user.id,
         "replies": replies_data,
     })
 
@@ -278,7 +294,6 @@ def toggle_upvote(
     """
     Toggle upvote on a question or reply.
     Called by HTMX — returns HTML snippet for the upvote button.
-    target_type: "question" or "reply"
     """
     user = _get_user(request, db)
     if not user:
@@ -286,7 +301,6 @@ def toggle_upvote(
 
     t_type = TargetType.QUESTION if target_type.upper() == "QUESTION" else TargetType.REPLY
 
-    # Check if already upvoted
     existing = db.query(Upvote).filter(
         Upvote.user_id == user.id,
         Upvote.target_type == t_type,
@@ -294,18 +308,15 @@ def toggle_upvote(
     ).first()
 
     if existing:
-        # Remove upvote
         db.delete(existing)
-        new_count = -1  # Will be adjusted below
+        new_count = -1
         has_upvoted = False
     else:
-        # Add upvote
         new_upvote = Upvote(user_id=user.id, target_type=t_type, target_id=target_id)
         db.add(new_upvote)
         new_count = 1
         has_upvoted = True
 
-    # Update the upvote_count on the target
     if t_type == TargetType.QUESTION:
         item = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
     else:
@@ -319,7 +330,6 @@ def toggle_upvote(
         db.commit()
         count = 0
 
-    # Return HTML snippet for HTMX swap
     btn_class = "text-primary-600 font-semibold" if has_upvoted else "text-slate-500"
     icon = "▲"
     return HTMLResponse(f'''
@@ -334,6 +344,156 @@ def toggle_upvote(
     ''')
 
 
+# ─────────────────────────────────────────────
+# REPORT (HTMX)
+# ─────────────────────────────────────────────
+
+def _report_icon_button_html(target_type: str, target_id: int) -> str:
+    """Tombol ikon bendera awal (dipakai ulang jika user menekan Batal)."""
+    title = "Laporkan pertanyaan ini" if target_type == "question" else "Laporkan jawaban ini"
+    size = "13" if target_type == "question" else "12"
+    return f"""
+    <button type="button"
+        hx-get="/qna/report-form/{target_type}/{target_id}"
+        hx-target="#report-box-{target_type}-{target_id}"
+        hx-swap="innerHTML"
+        title="{title}"
+        style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
+        onmouseover="this.style.color='#dc2626'" onmouseout="this.style.color='var(--color-secondary)'">
+        <svg width="{size}" height="{size}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+        </svg>
+    </button>
+    """
+
+
+def _reported_badge_html() -> str:
+    """Label status setelah berhasil dilaporkan."""
+    return """
+    <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
+        <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
+            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+        </svg>
+        Dilaporkan
+    </span>
+    """
+
+
+@router.get("/report-form/{target_type}/{target_id}", response_class=HTMLResponse)
+def get_report_form(
+    target_type: str,
+    target_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Menampilkan form mini HTMX untuk mengisi alasan laporan."""
+    user = _get_user(request, db)
+    if not user:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Login diperlukan</span>', status_code=401)
+
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+
+    return HTMLResponse(f"""
+    <form hx-post="/qna/report/{target_type}/{target_id}"
+          hx-target="#report-box-{target_type}-{target_id}"
+          hx-swap="innerHTML"
+          style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <input type="text" name="reason" required maxlength="300"
+               placeholder="Alasan laporan..."
+               style="font-size:12px; padding:4px 8px; border:1px solid var(--color-border); border-radius:6px; width:170px; outline:none;" />
+        <button type="submit"
+                style="font-size:11px; font-weight:600; padding:4px 10px; border:none; border-radius:6px; background:#dc2626; color:#fff; cursor:pointer;">
+            Kirim
+        </button>
+        <button type="button"
+                hx-get="/qna/report-cancel/{target_type}/{target_id}"
+                hx-target="#report-box-{target_type}-{target_id}"
+                hx-swap="innerHTML"
+                style="font-size:11px; padding:4px 8px; border:1px solid var(--color-border); border-radius:6px; background:transparent; color:var(--color-secondary); cursor:pointer;">
+            Batal
+        </button>
+    </form>
+    """)
+
+
+@router.get("/report-cancel/{target_type}/{target_id}", response_class=HTMLResponse)
+def cancel_report_form(target_type: str, target_id: int):
+    """Mengembalikan tombol ikon bendera jika user membatalkan laporan."""
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+    return HTMLResponse(_report_icon_button_html(target_type, target_id))
+
+
+@router.post("/report/{target_type}/{target_id}", response_class=HTMLResponse)
+def submit_report(
+    target_type: str,
+    target_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    reason: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    """Menyimpan laporan ke tabel reports dan mengirim notifikasi ke email UI."""
+    user = _get_user(request, db)
+    if not user:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Login diperlukan</span>', status_code=401)
+
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+
+    # Validasi target ada & ambil preview konten
+    if target_type == "question":
+        target = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
+        question_id = target.id if target else None
+        preview = f"{target.title} — {target.body}" if target else ""
+    else:
+        target = db.query(PublicReply).filter(PublicReply.id == target_id).first()
+        question_id = target.question_id if target else None
+        preview = target.body if target else ""
+
+    if not target:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Konten tidak ditemukan</span>', status_code=404)
+
+    if target.author_id == user.id:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Tidak bisa melapor konten sendiri</span>', status_code=400)
+
+    clean_reason = reason.strip()
+    if not clean_reason:
+        return HTMLResponse(_report_icon_button_html(target_type, target_id))
+
+    # Cek duplikasi laporan dari user yang sama
+    existing = db.query(Report).filter(
+        Report.reporter_id == user.id,
+        Report.target_type == target_type,
+        Report.target_id == target_id,
+    ).first()
+
+    if not existing:
+        new_report = Report(
+            reporter_id=user.id,
+            target_type=target_type,
+            target_id=target_id,
+            reason=clean_reason[:300],
+        )
+        db.add(new_report)
+        db.commit()
+
+        # Kirim notifikasi email di background
+        base_url = str(request.base_url).rstrip("/")
+        thread_url = f"{base_url}/qna/{question_id}"
+        background_tasks.add_task(
+            send_report_email,
+            target_type=target_type,
+            target_id=target_id,
+            reason=clean_reason[:300],
+            reporter_email=user.email,
+            content_preview=preview,
+            thread_url=thread_url,
+        )
+
+    return HTMLResponse(_reported_badge_html())
+
 
 # ─────────────────────────────────────────────
 # PERTANYAANKU & JAWABANKU
@@ -343,10 +503,6 @@ def toggle_upvote(
 def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends(get_db)):
     """
     Halaman aktivitas pengguna: pertanyaan dan jawaban miliknya sendiri.
-
-    Parameters
-    ----------
-    tab : 'pertanyaan' (default) atau 'jawaban'
     """
     user = _get_user(request, db)
     if not user:
@@ -360,7 +516,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
 
     questions, replies = [], []
     if tab == "pertanyaan":
-        # Satu query: pertanyaan milik user + jumlah jawabannya
         questions = (
             db.query(PublicQuestion, func.count(PublicReply.id))
             .outerjoin(PublicReply, PublicReply.question_id == PublicQuestion.id)
@@ -370,7 +525,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
             .all()
         )
     else:
-        # Satu query: jawaban milik user + judul pertanyaannya
         replies = (
             db.query(PublicReply, PublicQuestion.title)
             .join(PublicQuestion, PublicQuestion.id == PublicReply.question_id)
@@ -388,7 +542,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
         "questions": questions,
         "replies": replies,
     })
-
 
 
 # ─────────────────────────────────────────────
@@ -466,8 +619,7 @@ def edit_question_submit(
 @router.post("/{question_id}/delete")
 def delete_question(question_id: int, request: Request, db: Session = Depends(get_db)):
     """
-    Hapus pertanyaan milik sendiri beserta semua jawaban dan upvote-nya.
-    Urutan penghapusan penting: data yang menempel dihapus lebih dulu.
+    Hapus pertanyaan milik sendiri beserta semua jawaban, upvote, dan laporan terkait.
     """
     user = _get_user(request, db)
     if not user:
@@ -483,12 +635,20 @@ def delete_question(question_id: int, request: Request, db: Session = Depends(ge
             Upvote.target_type == TargetType.REPLY,
             Upvote.target_id.in_(reply_ids),
         ).delete(synchronize_session=False)
+        db.query(Report).filter(
+            Report.target_type == "reply",
+            Report.target_id.in_(reply_ids),
+        ).delete(synchronize_session=False)
         db.query(PublicReply).filter(
             PublicReply.question_id == question.id,
         ).delete(synchronize_session=False)
     db.query(Upvote).filter(
         Upvote.target_type == TargetType.QUESTION,
         Upvote.target_id == question.id,
+    ).delete(synchronize_session=False)
+    db.query(Report).filter(
+        Report.target_type == "question",
+        Report.target_id == question.id,
     ).delete(synchronize_session=False)
     db.delete(question)
     db.commit()
@@ -547,7 +707,7 @@ def edit_reply_submit(
 
 @router.post("/reply/{reply_id}/delete")
 def delete_reply(reply_id: int, request: Request, db: Session = Depends(get_db)):
-    """Hapus jawaban milik sendiri beserta upvote-nya."""
+    """Hapus jawaban milik sendiri beserta upvote dan laporan terkait."""
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
@@ -558,6 +718,10 @@ def delete_reply(reply_id: int, request: Request, db: Session = Depends(get_db))
     db.query(Upvote).filter(
         Upvote.target_type == TargetType.REPLY,
         Upvote.target_id == reply.id,
+    ).delete(synchronize_session=False)
+    db.query(Report).filter(
+        Report.target_type == "reply",
+        Report.target_id == reply.id,
     ).delete(synchronize_session=False)
     db.delete(reply)
     db.commit()
