@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .env
 *.db
+_demo_video/
 # File materi yang diunggah saat dev lokal
 app/uploads/
 app/static/uploads/
