@@ -329,6 +329,7 @@ def toggle_upvote(
     """
     Toggle upvote on a question or reply.
     Called by HTMX — returns HTML snippet for the upvote button.
+    target_type: "question" or "reply"
     """
     user = _get_user(request, db)
     if not user:
@@ -339,7 +340,6 @@ def toggle_upvote(
         return HTMLResponse("", status_code=400)
     t_type, model = UPVOTE_TARGETS[kind]
 
-    existing = db.query(Upvote).filter(
     target_id = decode_id(target_key)
     item = db.get(model, target_id) if target_id else None
     if not item:
@@ -351,42 +351,6 @@ def toggle_upvote(
         Upvote.target_id == item.id,
     )
 
-    if existing:
-        db.delete(existing)
-        new_count = -1
-        has_upvoted = False
-    else:
-        new_upvote = Upvote(user_id=user.id, target_type=t_type, target_id=target_id)
-        db.add(new_upvote)
-        new_count = 1
-        has_upvoted = True
-
-    if t_type == TargetType.QUESTION:
-        item = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
-    else:
-        item = db.query(PublicReply).filter(PublicReply.id == target_id).first()
-
-    if item:
-        item.upvote_count = max(0, item.upvote_count + new_count)
-        db.commit()
-        count = item.upvote_count
-    else:
-        db.commit()
-        count = 0
-
-    btn_class = "text-primary-600 font-semibold" if has_upvoted else "text-slate-500"
-    icon = "▲"
-    return HTMLResponse(f'''
-        <button
-            hx-post="/qna/upvote/{target_type}/{target_id}"
-            hx-target="this"
-            hx-swap="outerHTML"
-            class="flex items-center gap-1 text-sm {btn_class} hover:text-primary-600 transition-colors"
-        >
-            {icon} {count}
-        </button>
-    ''')
-      
     # Hapus/tambah dengan query langsung dan ubah counter secara atomik di
     # database (count = count + 1), supaya klik ganda yang cepat tidak
     # menghasilkan 500 karena melanggar unique constraint uq_upvote.
@@ -414,18 +378,20 @@ def toggle_upvote(
     return _upvote_button(kind, item.id, item.upvote_count, has_upvoted)
 
 
+
 # ─────────────────────────────────────────────
 # REPORT
 # ─────────────────────────────────────────────
 
 def _report_icon_button_html(target_type: str, target_id: int) -> str:
-    """Tombol ikon bendera awal."""
+    """Tombol ikon bendera awal. target_id = ID database, di HTML ditulis sebagai ID publik."""
+    key = encode_id(target_id)
     title = "Laporkan pertanyaan ini" if target_type == "question" else "Laporkan jawaban ini"
     size = "13" if target_type == "question" else "12"
     return f"""
     <button type="button"
-        hx-get="/qna/report-form/{target_type}/{target_id}"
-        hx-target="#report-box-{target_type}-{target_id}"
+        hx-get="/qna/report-form/{target_type}/{key}"
+        hx-target="#report-box-{target_type}-{key}"
         hx-swap="innerHTML"
         title="{title}"
         style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px; transition:color 0.15s;"
@@ -449,10 +415,19 @@ def _reported_badge_html() -> str:
     """
 
 
-@router.get("/report-form/{target_type}/{target_id}", response_class=HTMLResponse)
+def _report_target(db: Session, target_type: str, target_key: str):
+    """Ambil pertanyaan/jawaban yang dilaporkan dari ID publik di URL. None jika tidak ada."""
+    target_id = decode_id(target_key)
+    if not target_id:
+        return None
+    model = PublicQuestion if target_type == "question" else PublicReply
+    return db.get(model, target_id)
+
+
+@router.get("/report-form/{target_type}/{target_key}", response_class=HTMLResponse)
 def get_report_form(
     target_type: str,
-    target_id: int,
+    target_key: str,
     request: Request,
     db: Session = Depends(get_db),
 ):
@@ -463,6 +438,12 @@ def get_report_form(
 
     if target_type not in ("question", "reply"):
         return HTMLResponse("", status_code=400)
+
+    target = _report_target(db, target_type, target_key)
+    if not target:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Konten tidak ditemukan</span>', status_code=404)
+    target_id = target.id
+    key = encode_id(target_id)
 
     jenis_label = "Pertanyaan" if target_type == "question" else "Jawaban"
 
@@ -513,8 +494,8 @@ def get_report_form(
 
     <!-- Backdrop Overlay -->
     <div id="report-modal-backdrop"
-         hx-get="/qna/report-cancel/{target_type}/{target_id}"
-         hx-target="#report-box-{target_type}-{target_id}"
+         hx-get="/qna/report-cancel/{target_type}/{key}"
+         hx-target="#report-box-{target_type}-{key}"
          hx-swap="innerHTML"
          style="position:fixed; inset:0; z-index:9999; background:rgba(0, 0, 0, 0.65); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:16px;">
 
@@ -537,8 +518,8 @@ def get_report_form(
                     </div>
                 </div>
                 <button type="button"
-                        hx-get="/qna/report-cancel/{target_type}/{target_id}"
-                        hx-target="#report-box-{target_type}-{target_id}"
+                        hx-get="/qna/report-cancel/{target_type}/{key}"
+                        hx-target="#report-box-{target_type}-{key}"
                         hx-swap="innerHTML"
                         title="Tutup"
                         class="rm-muted"
@@ -548,8 +529,8 @@ def get_report_form(
             </div>
 
             <!-- Form Isi Laporan -->
-            <form hx-post="/qna/report/{target_type}/{target_id}"
-                  hx-target="#report-box-{target_type}-{target_id}"
+            <form hx-post="/qna/report/{target_type}/{key}"
+                  hx-target="#report-box-{target_type}-{key}"
                   hx-swap="innerHTML"
                   style="display:flex; flex-direction:column; gap:12px;">
 
@@ -581,8 +562,8 @@ def get_report_form(
                 <!-- Tombol Aksi -->
                 <div class="rm-divider" style="display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; padding-top:10px; border-top-width:1px; border-top-style:solid;">
                     <button type="button"
-                            hx-get="/qna/report-cancel/{target_type}/{target_id}"
-                            hx-target="#report-box-{target_type}-{target_id}"
+                            hx-get="/qna/report-cancel/{target_type}/{key}"
+                            hx-target="#report-box-{target_type}-{key}"
                             hx-swap="innerHTML"
                             class="rm-muted rm-divider"
                             style="font-size:12px; font-weight:500; padding:7px 14px; border-width:1px; border-style:solid; border-radius:8px; background:transparent; cursor:pointer;">
@@ -637,18 +618,19 @@ def get_report_form(
     </script>
     """)
 
-@router.get("/report-cancel/{target_type}/{target_id}", response_class=HTMLResponse)
-def cancel_report_form(target_type: str, target_id: int):
+@router.get("/report-cancel/{target_type}/{target_key}", response_class=HTMLResponse)
+def cancel_report_form(target_type: str, target_key: str):
     """Menutup modal pop-up dan mengembalikan tombol ikon bendera."""
-    if target_type not in ("question", "reply"):
+    target_id = decode_id(target_key)
+    if target_type not in ("question", "reply") or not target_id:
         return HTMLResponse("", status_code=400)
     return HTMLResponse(_report_icon_button_html(target_type, target_id))
 
 
-@router.post("/report/{target_type}/{target_id}", response_class=HTMLResponse)
+@router.post("/report/{target_type}/{target_key}", response_class=HTMLResponse)
 def submit_report(
     target_type: str,
-    target_id: int,
+    target_key: str,
     request: Request,
     background_tasks: BackgroundTasks,
     category: str = Form(...),
@@ -664,17 +646,17 @@ def submit_report(
         return HTMLResponse("", status_code=400)
 
     # Validasi target ada & ambil preview konten
-    if target_type == "question":
-        target = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
-        question_id = target.id if target else None
-        preview = f"{target.title} — {target.body}" if target else ""
-    else:
-        target = db.query(PublicReply).filter(PublicReply.id == target_id).first()
-        question_id = target.question_id if target else None
-        preview = target.body if target else ""
-
+    target = _report_target(db, target_type, target_key)
     if not target:
         return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Konten tidak ditemukan</span>', status_code=404)
+    target_id = target.id
+
+    if target_type == "question":
+        question = target
+        preview = f"{target.title} — {target.body}"
+    else:
+        question = db.get(PublicQuestion, target.question_id)
+        preview = target.body
 
     if target.author_id == user.id:
         return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Tidak bisa melapor konten sendiri</span>', status_code=400)
@@ -705,7 +687,7 @@ def submit_report(
 
         # Kirim notifikasi email di background
         base_url = str(request.base_url).rstrip("/")
-        thread_url = f"{base_url}/qna/{question_id}"
+        thread_url = base_url + question_url(question.id, question.title)
         background_tasks.add_task(
             send_report_email,
             target_type=target_type,

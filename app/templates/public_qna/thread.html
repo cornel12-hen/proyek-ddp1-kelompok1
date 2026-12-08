@@ -26,7 +26,7 @@
                 </div>
 
                 <!-- Report Pertanyaan (HTMX) -->
-                <div id="report-box-question-{{ question.id }}" style="flex-shrink:0;">
+                <div id="report-box-question-{{ pid(question.id) }}" style="flex-shrink:0;">
                     {% if q_reported %}
                     <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
                         <svg width="13" height="13" fill="var(--color-secondary)" viewBox="0 0 24 24">
@@ -36,8 +36,8 @@
                     </span>
                     {% elif not q_is_owner %}
                     <button type="button"
-                        hx-get="/qna/report-form/question/{{ question.id }}"
-                        hx-target="#report-box-question-{{ question.id }}"
+                        hx-get="/qna/report-form/question/{{ pid(question.id) }}"
+                        hx-target="#report-box-question-{{ pid(question.id) }}"
                         hx-swap="innerHTML"
                         title="Laporkan pertanyaan ini"
                         style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
@@ -83,7 +83,7 @@
                     </div>
 
                     <!-- Report Jawaban / Comment (HTMX) -->
-                    <div id="report-box-reply-{{ rep.id }}" style="flex-shrink:0;">
+                    <div id="report-box-reply-{{ pid(rep.id) }}" style="flex-shrink:0;">
                         {% if rep.has_reported %}
                         <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
                             <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
@@ -93,8 +93,8 @@
                         </span>
                         {% elif not rep.is_owner %}
                         <button type="button"
-                            hx-get="/qna/report-form/reply/{{ rep.id }}"
-                            hx-target="#report-box-reply-{{ rep.id }}"
+                            hx-get="/qna/report-form/reply/{{ pid(rep.id) }}"
+                            hx-target="#report-box-reply-{{ pid(rep.id) }}"
                             hx-swap="innerHTML"
                             title="Laporkan jawaban ini"
                             style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"

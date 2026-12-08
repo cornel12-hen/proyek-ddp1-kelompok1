@@ -84,7 +84,7 @@
                     </div>
 
                     <!-- Report -->
-                    <div id="report-box-question-{{ q.id }}" style="flex-shrink:0;">
+                    <div id="report-box-question-{{ pid(q.id) }}" style="flex-shrink:0;">
                         {% if q.has_reported %}
                         <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
                             <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
@@ -94,8 +94,8 @@
                         </span>
                         {% elif not q.is_owner %}
                         <button type="button"
-                            hx-get="/qna/report-form/question/{{ q.id }}"
-                            hx-target="#report-box-question-{{ q.id }}"
+                            hx-get="/qna/report-form/question/{{ pid(q.id) }}"
+                            hx-target="#report-box-question-{{ pid(q.id) }}"
                             hx-swap="innerHTML"
                             title="Laporkan pertanyaan ini"
                             style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; gap:4px; font-size:11px; border-radius:4px;"
