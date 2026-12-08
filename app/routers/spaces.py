@@ -261,11 +261,11 @@ def space_detail(
     for t in raw_threads:
         display_name = resolve_display_name(
             author_id=t.author.id,
-            full_name=t.author.full_name,
-            batch_year=t.author.batch_year,
-            alias=t.author.anonymous_alias or f"Anonim #{t.author.id}",
+            author_full_name=t.author.full_name,
+            author_batch_year=t.author.batch_year,
+            author_alias=t.author.anonymous_alias or f"Anonim #{t.author.id}",
             is_anonymous=t.is_anonymous,
-            space_mode=space.anonymity_mode,
+            space_anonymity_mode=space.anonymity_mode,
             space_admin_id=space.admin_id,
         )
         threads_data.append(
@@ -450,11 +450,11 @@ def thread_detail(
 
     thread_author_name = resolve_display_name(
         author_id=thread.author.id,
-        full_name=thread.author.full_name,
-        batch_year=thread.author.batch_year,
-        alias=thread.author.anonymous_alias or f"Anonim #{thread.author.id}",
+        author_full_name=thread.author.full_name,
+        author_batch_year=thread.author.batch_year,
+        author_alias=thread.author.anonymous_alias or f"Anonim #{thread.author.id}",
         is_anonymous=thread.is_anonymous,
-        space_mode=space.anonymity_mode,
+        space_anonymity_mode=space.anonymity_mode,
         space_admin_id=space.admin_id,
     )
 
@@ -462,11 +462,11 @@ def thread_detail(
     for r in sorted(thread.replies, key=lambda x: x.created_at):
         r_name = resolve_display_name(
             author_id=r.author.id,
-            full_name=r.author.full_name,
-            batch_year=r.author.batch_year,
-            alias=r.author.anonymous_alias or f"Anonim #{r.author.id}",
+            author_full_name=r.author.full_name,
+            author_batch_year=r.author.batch_year,
+            author_alias=r.author.anonymous_alias or f"Anonim #{r.author.id}",
             is_anonymous=r.is_anonymous,
-            space_mode=space.anonymity_mode,
+            space_anonymity_mode=space.anonymity_mode,
             space_admin_id=space.admin_id,
         )
         replies_data.append(
