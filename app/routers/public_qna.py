@@ -332,3 +332,59 @@ def toggle_upvote(
             {icon} {count}
         </button>
     ''')
+
+
+
+# ─────────────────────────────────────────────
+# PERTANYAANKU & JAWABANKU
+# ─────────────────────────────────────────────
+
+@router.get("/saya/aktivitas", response_class=HTMLResponse)
+def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends(get_db)):
+    """
+    Halaman aktivitas pengguna: pertanyaan dan jawaban miliknya sendiri.
+
+    Parameters
+    ----------
+    tab : 'pertanyaan' (default) atau 'jawaban'
+    """
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+
+    if tab != "jawaban":
+        tab = "pertanyaan"
+
+    question_total = db.query(PublicQuestion).filter(PublicQuestion.author_id == user.id).count()
+    reply_total = db.query(PublicReply).filter(PublicReply.author_id == user.id).count()
+
+    questions, replies = [], []
+    if tab == "pertanyaan":
+        # Satu query: pertanyaan milik user + jumlah jawabannya
+        questions = (
+            db.query(PublicQuestion, func.count(PublicReply.id))
+            .outerjoin(PublicReply, PublicReply.question_id == PublicQuestion.id)
+            .filter(PublicQuestion.author_id == user.id)
+            .group_by(PublicQuestion.id)
+            .order_by(PublicQuestion.created_at.desc())
+            .all()
+        )
+    else:
+        # Satu query: jawaban milik user + judul pertanyaannya
+        replies = (
+            db.query(PublicReply, PublicQuestion.title)
+            .join(PublicQuestion, PublicQuestion.id == PublicReply.question_id)
+            .filter(PublicReply.author_id == user.id)
+            .order_by(PublicReply.created_at.desc())
+            .all()
+        )
+
+    return templates.TemplateResponse("public_qna/mine.html", {
+        "request": request,
+        "session_user": user,
+        "tab": tab,
+        "question_total": question_total,
+        "reply_total": reply_total,
+        "questions": questions,
+        "replies": replies,
+    })
