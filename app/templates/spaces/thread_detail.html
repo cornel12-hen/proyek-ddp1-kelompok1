@@ -3,7 +3,7 @@
 
 {% block content %}
 <div style="max-width:760px; margin:28px auto; padding:0 24px;">
-    <a href="/spaces/{{ space.id }}?tab=discussion" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Tab Discussion</a>
+    <a href="{{ space_url(space.id, space.title, 'discussion') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Tab Discussion</a>
 
     <!-- Thread Utama -->
     <div class="card" style="padding:24px; margin-top:12px; margin-bottom:20px;">
@@ -34,7 +34,7 @@
     <!-- Form Tambah Balasan -->
     <div class="card" style="padding:20px;">
         <h3 style="font-size:15px; font-weight:700; margin:0 0 12px;">Tulis Balasan</h3>
-        <form method="post" action="/spaces/{{ space.id }}/threads/{{ thread.id }}/reply" style="display:flex; flex-direction:column; gap:12px;">
+        <form method="post" action="/spaces/{{ pid(space.id) }}/threads/{{ pid(thread.id) }}/reply" style="display:flex; flex-direction:column; gap:12px;">
             <div class="input-field">
                 <textarea name="body" rows="3" placeholder="Tulis tanggapanmu..." required></textarea>
             </div>

@@ -27,7 +27,7 @@
         <div style="display:flex; flex-direction:column; gap:12px;">
             {% for q, reply_count in questions %}
             <div class="card" style="padding:20px;">
-                <a href="/qna/{{ q.id }}" style="display:block; text-decoration:none; color:inherit;">
+                <a href="{{ question_url(q.id, q.title) }}" style="display:block; text-decoration:none; color:inherit;">
                     <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
                         {% if q.topic_tag %}<span class="tag tag-subject">{{ q.topic_tag }}</span>{% endif %}
                         {% if q.is_anonymous %}<span class="tag tag-gray">Anonim</span>{% endif %}
@@ -41,8 +41,8 @@
                     </div>
                 </a>
                 <div style="display:flex; gap:8px; margin-top:14px; padding-top:14px; border-top:1px solid var(--color-border);">
-                    <a href="/qna/{{ q.id }}/edit" class="btn btn-secondary btn-sm">Edit</a>
-                    <form method="post" action="/qna/{{ q.id }}/delete" style="margin:0;"
+                    <a href="/qna/{{ pid(q.id) }}/edit" class="btn btn-secondary btn-sm">Edit</a>
+                    <form method="post" action="/qna/{{ pid(q.id) }}/delete" style="margin:0;"
                           onsubmit="return confirm('Hapus pertanyaan ini? Semua jawaban dan upvote di dalamnya ikut terhapus dan tidak bisa dikembalikan.');">
                         <button type="submit" class="btn btn-sm" style="background:transparent; color:var(--color-red); border:1.5px solid var(--color-red);">Hapus</button>
                     </form>
@@ -64,7 +64,7 @@
         <div style="display:flex; flex-direction:column; gap:12px;">
             {% for rep, q_title in replies %}
             <div class="card" style="padding:20px;">
-                <a href="/qna/{{ rep.question_id }}" style="display:block; text-decoration:none; color:inherit;">
+                <a href="{{ question_url(rep.question_id, q_title) }}" style="display:block; text-decoration:none; color:inherit;">
                     <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; font-size:12px; color:var(--color-secondary);">
                         <span>Menjawab pertanyaan:</span>
                         <strong style="color:var(--color-ink);">{{ q_title|truncate(80) }}</strong>
@@ -77,8 +77,8 @@
                     </div>
                 </a>
                 <div style="display:flex; gap:8px; margin-top:14px; padding-top:14px; border-top:1px solid var(--color-border);">
-                    <a href="/qna/reply/{{ rep.id }}/edit" class="btn btn-secondary btn-sm">Edit</a>
-                    <form method="post" action="/qna/reply/{{ rep.id }}/delete" style="margin:0;"
+                    <a href="/qna/reply/{{ pid(rep.id) }}/edit" class="btn btn-secondary btn-sm">Edit</a>
+                    <form method="post" action="/qna/reply/{{ pid(rep.id) }}/delete" style="margin:0;"
                           onsubmit="return confirm('Hapus jawaban ini? Tindakan ini tidak bisa dikembalikan.');">
                         <button type="submit" class="btn btn-sm" style="background:transparent; color:var(--color-red); border:1.5px solid var(--color-red);">Hapus</button>
                     </form>

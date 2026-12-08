@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "public_qna/_upvote.html" import upvote_button %}
 {% block title %}{{ question.title }} — CLS{% endblock %}
 {% block content %}
 <div style="max-width:720px; margin:0 auto; padding:40px 16px;">
@@ -12,15 +13,7 @@
     <div class="card" style="padding:24px; margin-bottom:20px; display:flex; gap:16px;">
         <!-- Upvote -->
         <div style="display:flex; flex-direction:column; align-items:center;">
-            <button
-                hx-post="/qna/upvote/question/{{ question.id }}"
-                hx-target="this" hx-swap="outerHTML"
-                class="upvote-btn {% if q_upvoted %}voted{% endif %}"
-            >
-                <svg width="14" height="14" fill="{% if q_upvoted %}var(--color-orange){% else %}none{% endif %}"
-                    stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-                {{ question.upvote_count }}
-            </button>
+            {{ upvote_button('question', question.id, question.upvote_count, q_upvoted) }}
         </div>
         <!-- Content -->
         <div style="flex:1; min-width:0;">
@@ -48,15 +41,7 @@
         {% for rep in replies %}
         <div class="card" style="padding:20px; display:flex; gap:14px;">
             <div style="display:flex; flex-direction:column; align-items:center;">
-                <button
-                    hx-post="/qna/upvote/reply/{{ rep.id }}"
-                    hx-target="this" hx-swap="outerHTML"
-                    class="upvote-btn {% if rep.has_upvoted %}voted{% endif %}"
-                >
-                    <svg width="14" height="14" fill="{% if rep.has_upvoted %}var(--color-orange){% else %}none{% endif %}"
-                        stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-                    {{ rep.upvote_count }}
-                </button>
+                {{ upvote_button('reply', rep.id, rep.upvote_count, rep.has_upvoted) }}
             </div>
             <div style="flex:1; min-width:0;">
                 <p style="font-size:15px; color:var(--color-ink); line-height:1.6; white-space:pre-wrap; margin:0 0 12px;">{{ rep.body }}</p>
@@ -78,7 +63,7 @@
     <!-- Reply form -->
     <div class="card" style="padding:24px;">
         <h3 style="font-size:16px; font-weight:700; margin:0 0 16px;">Tulis Jawaban</h3>
-        <form method="post" action="/qna/{{ question.id }}/reply" style="display:flex; flex-direction:column; gap:14px;">
+        <form method="post" action="/qna/{{ pid(question.id) }}/reply" style="display:flex; flex-direction:column; gap:14px;">
             <div class="input-field" style="align-items:flex-start;">
                 <textarea name="body" required rows="5" placeholder="Bagikan pengetahuan atau pengalamanmu…"
                     style="resize:none; min-height:120px;"></textarea>
