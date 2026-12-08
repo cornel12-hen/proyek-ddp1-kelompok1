@@ -171,3 +171,15 @@ class Upvote(Base):
     )
 
     user = relationship("User", back_populates="upvotes")
+
+class Report(Base):
+    __tablename__ = "reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    reporter_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    target_type = Column(String(20), nullable=False)  # "question" atau "reply"
+    target_id = Column(Integer, nullable=False, index=True)
+    reason = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    reporter = relationship("User")

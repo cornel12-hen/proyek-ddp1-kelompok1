@@ -9,19 +9,22 @@ Router untuk Forum Publik (Public QnA). {q} = ID publik 6 karakter (app/urls.py)
 - GET  /qna/{q}                   → Redirect ke URL kanonik (termasuk URL lama /qna/8)
 - POST /qna/{q}/reply             → Tambah jawaban ke thread
 - POST /qna/upvote/{type}/{id}    → Toggle upvote (HTMX endpoint)
+- GET/POST /qna/report-*         → Formulir & pengiriman laporan (HTMX endpoint)
 """
 
+import html
 import json
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import PublicQuestion, PublicReply, Upvote, TargetType, User
+from app.models import PublicQuestion, PublicReply, Upvote, Report, TargetType, User
 from app.services.search_engine import search_questions
 from app.services.identity_service import generate_alias
+from app.services.email_service import send_report_email
 from app.templating import templates
 from app.urls import decode_id, decode_id_or_legacy, encode_id, question_url, slugify
 
@@ -51,18 +54,11 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
              sort: str = "recent", db: Session = Depends(get_db)):
     """
     Feed forum publik dengan pencarian BM25, filter tag, dan sorting.
-
-    Parameters
-    ----------
-    q    : kata kunci pencarian (BM25)
-    tag  : filter berdasarkan tag topik
-    sort : 'recent' (default) atau 'popular'
     """
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    # Filter tag dan sorting di level database
     query = db.query(PublicQuestion)
     if tag:
         query = query.filter(PublicQuestion.topic_tag.ilike(f"%{tag}%"))
@@ -75,14 +71,20 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
 
     all_questions = query.all()
 
-    # Siapkan data untuk template
+    # Ambil semua ID pertanyaan yang sudah pernah dilaporkan oleh user ini
+    reported_q_ids = {
+        r.target_id for r in db.query(Report.target_id).filter(
+            Report.reporter_id == user.id,
+            Report.target_type == "question",
+        ).all()
+    }
+
     questions_data = []
     for ques in all_questions:
         author = db.query(User).filter(User.id == ques.author_id).first()
         display = _display_name(author, ques.is_anonymous) if author else "Pengguna Tidak Dikenal"
         reply_count = db.query(PublicReply).filter(PublicReply.question_id == ques.id).count()
 
-        # Cek apakah user sudah upvote
         has_upvoted = db.query(Upvote).filter(
             Upvote.user_id == user.id,
             Upvote.target_type == TargetType.QUESTION,
@@ -97,16 +99,16 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
             "display_name": display,
             "upvote_count": ques.upvote_count,
             "has_upvoted": has_upvoted,
+            "has_reported": ques.id in reported_q_ids,
+            "is_owner": ques.author_id == user.id,
             "reply_count": reply_count,
             "created_at": ques.created_at,
         })
 
-    # Pencarian BM25 jika ada kata kunci
     if q.strip():
         scored = search_questions(q, questions_data)
         questions_data = [item for item, score in scored if score > 0]
 
-    # Tag paling sering dipakai, untuk chip filter
     popular_tags = [
         row.topic_tag for row in
         db.query(PublicQuestion.topic_tag, func.count(PublicQuestion.id))
@@ -210,17 +212,28 @@ def thread_detail(question_key: str, slug: str, request: Request, db: Session = 
     author = db.query(User).filter(User.id == question.author_id).first()
     q_display = _display_name(author, question.is_anonymous) if author else "Pengguna Tidak Dikenal"
 
-    # Check upvote status for question
     q_upvoted = db.query(Upvote).filter(
         Upvote.user_id == user.id,
         Upvote.target_type == TargetType.QUESTION,
         Upvote.target_id == question.id,
     ).first() is not None
 
-    # Take all the answer
+    q_reported = db.query(Report).filter(
+        Report.reporter_id == user.id,
+        Report.target_type == "question",
+        Report.target_id == question.id,
+    ).first() is not None
+
     replies_raw = db.query(PublicReply).filter(
         PublicReply.question_id == question.id
     ).order_by(PublicReply.upvote_count.desc(), PublicReply.created_at.asc()).all()
+
+    reported_reply_ids = {
+        r.target_id for r in db.query(Report.target_id).filter(
+            Report.reporter_id == user.id,
+            Report.target_type == "reply",
+        ).all()
+    }
 
     replies_data = []
     for rep in replies_raw:
@@ -237,6 +250,8 @@ def thread_detail(question_key: str, slug: str, request: Request, db: Session = 
             "display_name": rep_display,
             "upvote_count": rep.upvote_count,
             "has_upvoted": rep_upvoted,
+            "has_reported": rep.id in reported_reply_ids,
+            "is_owner": rep.author_id == user.id,
             "created_at": rep.created_at,
             "is_anonymous": rep.is_anonymous,
         })
@@ -247,6 +262,8 @@ def thread_detail(question_key: str, slug: str, request: Request, db: Session = 
         "question": question,
         "q_display": q_display,
         "q_upvoted": q_upvoted,
+        "q_reported": q_reported,
+        "q_is_owner": question.author_id == user.id,
         "replies": replies_data,
     })
 
@@ -312,7 +329,6 @@ def toggle_upvote(
     """
     Toggle upvote on a question or reply.
     Called by HTMX — returns HTML snippet for the upvote button.
-    target_type: "question" or "reply"
     """
     user = _get_user(request, db)
     if not user:
@@ -323,6 +339,7 @@ def toggle_upvote(
         return HTMLResponse("", status_code=400)
     t_type, model = UPVOTE_TARGETS[kind]
 
+    existing = db.query(Upvote).filter(
     target_id = decode_id(target_key)
     item = db.get(model, target_id) if target_id else None
     if not item:
@@ -334,6 +351,42 @@ def toggle_upvote(
         Upvote.target_id == item.id,
     )
 
+    if existing:
+        db.delete(existing)
+        new_count = -1
+        has_upvoted = False
+    else:
+        new_upvote = Upvote(user_id=user.id, target_type=t_type, target_id=target_id)
+        db.add(new_upvote)
+        new_count = 1
+        has_upvoted = True
+
+    if t_type == TargetType.QUESTION:
+        item = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
+    else:
+        item = db.query(PublicReply).filter(PublicReply.id == target_id).first()
+
+    if item:
+        item.upvote_count = max(0, item.upvote_count + new_count)
+        db.commit()
+        count = item.upvote_count
+    else:
+        db.commit()
+        count = 0
+
+    btn_class = "text-primary-600 font-semibold" if has_upvoted else "text-slate-500"
+    icon = "▲"
+    return HTMLResponse(f'''
+        <button
+            hx-post="/qna/upvote/{target_type}/{target_id}"
+            hx-target="this"
+            hx-swap="outerHTML"
+            class="flex items-center gap-1 text-sm {btn_class} hover:text-primary-600 transition-colors"
+        >
+            {icon} {count}
+        </button>
+    ''')
+      
     # Hapus/tambah dengan query langsung dan ubah counter secara atomik di
     # database (count = count + 1), supaya klik ganda yang cepat tidak
     # menghasilkan 500 karena melanggar unique constraint uq_upvote.
@@ -361,6 +414,309 @@ def toggle_upvote(
     return _upvote_button(kind, item.id, item.upvote_count, has_upvoted)
 
 
+# ─────────────────────────────────────────────
+# REPORT
+# ─────────────────────────────────────────────
+
+def _report_icon_button_html(target_type: str, target_id: int) -> str:
+    """Tombol ikon bendera awal."""
+    title = "Laporkan pertanyaan ini" if target_type == "question" else "Laporkan jawaban ini"
+    size = "13" if target_type == "question" else "12"
+    return f"""
+    <button type="button"
+        hx-get="/qna/report-form/{target_type}/{target_id}"
+        hx-target="#report-box-{target_type}-{target_id}"
+        hx-swap="innerHTML"
+        title="{title}"
+        style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px; transition:color 0.15s;"
+        onmouseover="this.style.color='#dc2626'" onmouseout="this.style.color='var(--color-secondary)'">
+        <svg width="{size}" height="{size}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+        </svg>
+    </button>
+    """
+
+
+def _reported_badge_html() -> str:
+    """Label status setelah berhasil dilaporkan."""
+    return """
+    <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
+        <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
+            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+        </svg>
+        Dilaporkan
+    </span>
+    """
+
+
+@router.get("/report-form/{target_type}/{target_id}", response_class=HTMLResponse)
+def get_report_form(
+    target_type: str,
+    target_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Menampilkan Modal Pop-up HTMX dengan Light Mode tetap dan Dark Mode abu-abu gelap netral sesuai kartu UI."""
+    user = _get_user(request, db)
+    if not user:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Login diperlukan</span>', status_code=401)
+
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+
+    jenis_label = "Pertanyaan" if target_type == "question" else "Jawaban"
+
+    return HTMLResponse(f"""
+    {_report_icon_button_html(target_type, target_id)}
+
+    <style>
+        /* Default: Mode Terang (tetap seperti yang sudah pas) */
+        #report-modal-box {{
+            background-color: #ffffff;
+            color: #0f172a;
+            border: 1px solid #e2e8f0;
+        }}
+        #report-modal-box .rm-input {{
+            background-color: #f8fafc;
+            color: #0f172a;
+            border: 1px solid #cbd5e1;
+        }}
+        #report-modal-box .rm-divider {{
+            border-color: #e2e8f0;
+        }}
+        #report-modal-box .rm-muted {{
+            color: #64748b;
+        }}
+
+        /* Mode Gelap: Abu-abu gelap netral menyatu dengan card UI */
+        #report-modal-box.is-dark {{
+            background-color: #1c1c1f !important;
+            color: #f4f4f5 !important;
+            border-color: #2e2e32 !important;
+        }}
+        #report-modal-box.is-dark .rm-input {{
+            background-color: #121214 !important;
+            color: #f4f4f5 !important;
+            border-color: #323236 !important;
+        }}
+        #report-modal-box.is-dark .rm-input option {{
+            background-color: #1c1c1f;
+            color: #f4f4f5;
+        }}
+        #report-modal-box.is-dark .rm-divider {{
+            border-color: #2e2e32 !important;
+        }}
+        #report-modal-box.is-dark .rm-muted {{
+            color: #a1a1aa !important;
+        }}
+    </style>
+
+    <!-- Backdrop Overlay -->
+    <div id="report-modal-backdrop"
+         hx-get="/qna/report-cancel/{target_type}/{target_id}"
+         hx-target="#report-box-{target_type}-{target_id}"
+         hx-swap="innerHTML"
+         style="position:fixed; inset:0; z-index:9999; background:rgba(0, 0, 0, 0.65); backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:16px;">
+
+        <!-- Kotak Modal Pop-up -->
+        <div id="report-modal-box"
+             onclick="event.stopPropagation()"
+             style="width:100%; max-width:440px; border-radius:14px; box-shadow:0 20px 40px rgba(0,0,0,0.5); padding:20px; text-align:left; font-family:inherit; transition:background-color 0.2s, color 0.2s, border-color 0.2s;">
+
+            <!-- Header Modal -->
+            <div class="rm-divider" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; padding-bottom:10px; border-bottom-width:1px; border-bottom-style:solid;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:8px; background:rgba(220,38,38,0.15); color:#ef4444;">
+                        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div style="font-size:14px; font-weight:700;">Laporkan {jenis_label}</div>
+                        <div class="rm-muted" style="font-size:11px;">Laporan akan diteruskan ke moderator</div>
+                    </div>
+                </div>
+                <button type="button"
+                        hx-get="/qna/report-cancel/{target_type}/{target_id}"
+                        hx-target="#report-box-{target_type}-{target_id}"
+                        hx-swap="innerHTML"
+                        title="Tutup"
+                        class="rm-muted"
+                        style="background:none; border:none; font-size:18px; line-height:1; cursor:pointer; padding:4px 6px; border-radius:6px;">
+                    &times;
+                </button>
+            </div>
+
+            <!-- Form Isi Laporan -->
+            <form hx-post="/qna/report/{target_type}/{target_id}"
+                  hx-target="#report-box-{target_type}-{target_id}"
+                  hx-swap="innerHTML"
+                  style="display:flex; flex-direction:column; gap:12px;">
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                    <label style="font-size:12px; font-weight:600;">
+                        Kategori Pelanggaran <span style="color:#ef4444;">*</span>
+                    </label>
+                    <select name="category" required class="rm-input"
+                            style="width:100%; font-size:13px; padding:8px 10px; border-radius:8px; outline:none;">
+                        <option value="" disabled selected>Pilih kategori pelanggaran...</option>
+                        <option value="Spam / Promosi">Spam / Promosi / Iklan</option>
+                        <option value="Ujaran Kebencian / Pelecehan">Ujaran Kebencian / SARA / Pelecehan</option>
+                        <option value="Kecurangan Akademik / Plagiarisme">Kecurangan Akademik / Plagiarisme</option>
+                        <option value="Tidak Relevan / Out of Topic">Tidak Relevan / Out of Topic</option>
+                        <option value="Informasi Palsu / Menyesatkan">Informasi Palsu / Menyesatkan</option>
+                        <option value="Lainnya">Lainnya</option>
+                    </select>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                    <label style="font-size:12px; font-weight:600;">
+                        Keterangan Tambahan
+                    </label>
+                    <textarea name="details" rows="4" maxlength="280" class="rm-input"
+                              placeholder="Jelaskan detail laporanmu secara leluasa di sini (maks. 280 karakter)..."
+                              style="width:100%; box-sizing:border-box; font-size:13px; padding:8px 10px; border-radius:8px; outline:none; resize:vertical; font-family:inherit;"></textarea>
+                </div>
+
+                <!-- Tombol Aksi -->
+                <div class="rm-divider" style="display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; padding-top:10px; border-top-width:1px; border-top-style:solid;">
+                    <button type="button"
+                            hx-get="/qna/report-cancel/{target_type}/{target_id}"
+                            hx-target="#report-box-{target_type}-{target_id}"
+                            hx-swap="innerHTML"
+                            class="rm-muted rm-divider"
+                            style="font-size:12px; font-weight:500; padding:7px 14px; border-width:1px; border-style:solid; border-radius:8px; background:transparent; cursor:pointer;">
+                        Batal
+                    </button>
+                    <button type="submit"
+                            style="font-size:12px; font-weight:600; padding:7px 16px; border:none; border-radius:8px; background:#dc2626; color:#ffffff; cursor:pointer;">
+                        Kirim Laporan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        (function() {{
+            function syncModalTheme() {{
+                const box = document.getElementById('report-modal-box');
+                if (!box) return;
+
+                // Cek semua kemungkinan indikator dark mode di halaman
+                const htmlEl = document.documentElement;
+                const bodyEl = document.body;
+                const hasDarkAttr =
+                    htmlEl.classList.contains('dark') ||
+                    bodyEl.classList.contains('dark') ||
+                    htmlEl.getAttribute('data-theme') === 'dark' ||
+                    bodyEl.getAttribute('data-theme') === 'dark' ||
+                    localStorage.getItem('theme') === 'dark';
+
+                // Cek juga kecerahan warna teks/latar aktual di halaman
+                const textColor = getComputedStyle(bodyEl).color;
+                const textRgb = textColor.match(/\\d+/g);
+                const isLightText = textRgb
+                    ? ((parseInt(textRgb[0]) * 299 + parseInt(textRgb[1]) * 587 + parseInt(textRgb[2]) * 114) / 1000) > 160
+                    : false;
+
+                if (hasDarkAttr || isLightText) {{
+                    box.classList.add('is-dark');
+                }} else {{
+                    box.classList.remove('is-dark');
+                }}
+            }}
+
+            syncModalTheme();
+
+            // Pantau langsung jika user klik tombol Matahari/Bulan saat modal sedang terbuka
+            const observer = new MutationObserver(syncModalTheme);
+            observer.observe(document.documentElement, {{ attributes: true, attributeFilter: ['class', 'data-theme', 'style'] }});
+            observer.observe(document.body, {{ attributes: true, attributeFilter: ['class', 'data-theme', 'style'] }});
+        }})();
+    </script>
+    """)
+
+@router.get("/report-cancel/{target_type}/{target_id}", response_class=HTMLResponse)
+def cancel_report_form(target_type: str, target_id: int):
+    """Menutup modal pop-up dan mengembalikan tombol ikon bendera."""
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+    return HTMLResponse(_report_icon_button_html(target_type, target_id))
+
+
+@router.post("/report/{target_type}/{target_id}", response_class=HTMLResponse)
+def submit_report(
+    target_type: str,
+    target_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    category: str = Form(...),
+    details: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    """Menyimpan laporan (kategori + keterangan detail) dan mengirim notifikasi ke email UI."""
+    user = _get_user(request, db)
+    if not user:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Login diperlukan</span>', status_code=401)
+
+    if target_type not in ("question", "reply"):
+        return HTMLResponse("", status_code=400)
+
+    # Validasi target ada & ambil preview konten
+    if target_type == "question":
+        target = db.query(PublicQuestion).filter(PublicQuestion.id == target_id).first()
+        question_id = target.id if target else None
+        preview = f"{target.title} — {target.body}" if target else ""
+    else:
+        target = db.query(PublicReply).filter(PublicReply.id == target_id).first()
+        question_id = target.question_id if target else None
+        preview = target.body if target else ""
+
+    if not target:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Konten tidak ditemukan</span>', status_code=404)
+
+    if target.author_id == user.id:
+        return HTMLResponse('<span style="font-size:11px; color:#dc2626;">Tidak bisa melapor konten sendiri</span>', status_code=400)
+
+    clean_category = category.strip()
+    clean_details = details.strip()
+    if not clean_category:
+        return HTMLResponse(_report_icon_button_html(target_type, target_id))
+
+    full_reason = f"[{clean_category}] {clean_details}" if clean_details else f"[{clean_category}]"
+
+    # Cek duplikasi laporan dari user yang sama
+    existing = db.query(Report).filter(
+        Report.reporter_id == user.id,
+        Report.target_type == target_type,
+        Report.target_id == target_id,
+    ).first()
+
+    if not existing:
+        new_report = Report(
+            reporter_id=user.id,
+            target_type=target_type,
+            target_id=target_id,
+            reason=full_reason[:300],
+        )
+        db.add(new_report)
+        db.commit()
+
+        # Kirim notifikasi email di background
+        base_url = str(request.base_url).rstrip("/")
+        thread_url = f"{base_url}/qna/{question_id}"
+        background_tasks.add_task(
+            send_report_email,
+            target_type=target_type,
+            target_id=target_id,
+            reason=full_reason[:300],
+            reporter_email=user.email,
+            content_preview=preview,
+            thread_url=thread_url,
+        )
+
+    return HTMLResponse(_reported_badge_html())
 
 # ─────────────────────────────────────────────
 # PERTANYAANKU & JAWABANKU
@@ -370,10 +726,6 @@ def toggle_upvote(
 def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends(get_db)):
     """
     Halaman aktivitas pengguna: pertanyaan dan jawaban miliknya sendiri.
-
-    Parameters
-    ----------
-    tab : 'pertanyaan' (default) atau 'jawaban'
     """
     user = _get_user(request, db)
     if not user:
@@ -387,7 +739,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
 
     questions, replies = [], []
     if tab == "pertanyaan":
-        # Satu query: pertanyaan milik user + jumlah jawabannya
         questions = (
             db.query(PublicQuestion, func.count(PublicReply.id))
             .outerjoin(PublicReply, PublicReply.question_id == PublicQuestion.id)
@@ -397,7 +748,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
             .all()
         )
     else:
-        # Satu query: jawaban milik user + judul pertanyaannya
         replies = (
             db.query(PublicReply, PublicQuestion.title)
             .join(PublicQuestion, PublicQuestion.id == PublicReply.question_id)
@@ -415,7 +765,6 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
         "questions": questions,
         "replies": replies,
     })
-
 
 
 # ─────────────────────────────────────────────
@@ -499,8 +848,7 @@ def edit_question_submit(
 @router.post("/{question_key}/delete")
 def delete_question(question_key: str, request: Request, db: Session = Depends(get_db)):
     """
-    Hapus pertanyaan milik sendiri beserta semua jawaban dan upvote-nya.
-    Urutan penghapusan penting: data yang menempel dihapus lebih dulu.
+    Hapus pertanyaan milik sendiri beserta semua jawaban, upvote, dan laporan terkait.
     """
     user = _get_user(request, db)
     if not user:
@@ -516,12 +864,20 @@ def delete_question(question_key: str, request: Request, db: Session = Depends(g
             Upvote.target_type == TargetType.REPLY,
             Upvote.target_id.in_(reply_ids),
         ).delete(synchronize_session=False)
+        db.query(Report).filter(
+            Report.target_type == "reply",
+            Report.target_id.in_(reply_ids),
+        ).delete(synchronize_session=False)
         db.query(PublicReply).filter(
             PublicReply.question_id == question.id,
         ).delete(synchronize_session=False)
     db.query(Upvote).filter(
         Upvote.target_type == TargetType.QUESTION,
         Upvote.target_id == question.id,
+    ).delete(synchronize_session=False)
+    db.query(Report).filter(
+        Report.target_type == "question",
+        Report.target_id == question.id,
     ).delete(synchronize_session=False)
     db.delete(question)
     db.commit()
@@ -592,6 +948,10 @@ def delete_reply(reply_key: str, request: Request, db: Session = Depends(get_db)
     db.query(Upvote).filter(
         Upvote.target_type == TargetType.REPLY,
         Upvote.target_id == reply.id,
+    ).delete(synchronize_session=False)
+    db.query(Report).filter(
+        Report.target_type == "reply",
+        Report.target_id == reply.id,
     ).delete(synchronize_session=False)
     db.delete(reply)
     db.commit()
