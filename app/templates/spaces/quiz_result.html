@@ -3,7 +3,7 @@
 
 {% block content %}
 <div style="max-width:720px; margin:32px auto; padding:0 24px;">
-    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
+    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
 
     <div class="card" style="padding:28px; margin-top:12px; margin-bottom:20px; text-align:center;">
         <span class="tag tag-green" style="margin-bottom:10px;">Quiz Selesai</span>

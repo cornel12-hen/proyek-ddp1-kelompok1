@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "public_qna/_upvote.html" import upvote_button %}
 {% block title %}Forum Publik — CLS{% endblock %}
 {% block content %}
 <div style="max-width:720px; margin:0 auto; padding:40px 16px;">
@@ -70,18 +71,7 @@
 
             <!-- Upvote -->
             <div style="display:flex; flex-direction:column; align-items:center; padding-top:4px;">
-                <button
-                    hx-post="/qna/upvote/question/{{ q.id }}"
-                    hx-target="this"
-                    hx-swap="outerHTML"
-                    class="upvote-btn {% if q.has_upvoted %}voted{% endif %}"
-                >
-                    <svg width="14" height="14" fill="{% if q.has_upvoted %}var(--color-orange){% else %}none{% endif %}"
-                        stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path d="M12 19V5M5 12l7-7 7 7"/>
-                    </svg>
-                    {{ q.upvote_count }}
-                </button>
+                {{ upvote_button('question', q.id, q.upvote_count, q.has_upvoted) }}
             </div>
 
             <!-- Content -->
@@ -117,8 +107,7 @@
                         {% endif %}
                     </div>
                 </div>
-
-                <a href="/qna/{{ q.id }}" style="text-decoration:none;">
+                <a href="{{ question_url(q.id, q.title) }}" style="text-decoration:none;">
                     <h3 style="font-size:16px; font-weight:700; color:var(--color-ink); margin:0 0 6px; line-height:1.35;">{{ q.title }}</h3>
                     <p style="font-size:14px; color:var(--color-secondary); margin:0 0 12px; line-height:1.5; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">{{ q.body }}</p>
                 </a>

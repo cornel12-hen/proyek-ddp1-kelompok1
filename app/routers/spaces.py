@@ -1,16 +1,22 @@
 """
 spaces.py — Router untuk Collaborative Spaces (List, Create, Join, Resource, Discussion, Checkpoint Quiz).
+
+Format URL (ID publik 6 karakter + slug judul, lihat app/urls.py):
+  /spaces/{space}/{slug}/                       -> detail Space (?tab=resource|discussion|checkpoint)
+  /spaces/{space}/threads/{thread}/{slug}/      -> detail thread diskusi
+  /spaces/{space}/quizzes/{quiz}/{slug}/        -> halaman pengerjaan quiz
+  /spaces/{space}/quizzes/{quiz}/result/{sub}   -> hasil quiz
+  /spaces/{space}/resources/{resource}/file     -> buka file materi (cek anggota dulu)
+
+URL tanpa slug atau dengan ID angka lama (misal /spaces/3) diarahkan ke URL kanonik.
 """
 import json
-import os
 import random
-import shutil
 import string
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -26,13 +32,23 @@ from app.models import (
     SpaceThread,
     User,
 )
-from app.services.identity_service import resolve_display_name
+from app.services import file_storage
+from app.services.identity_service import generate_alias, resolve_display_name
+from app.templating import templates
+from app.urls import (
+    decode_id,
+    decode_id_or_legacy,
+    quiz_result_url,
+    quiz_url,
+    safe_http_url,
+    slugify,
+    space_url,
+    thread_url,
+)
 
 router = APIRouter(prefix="/spaces", tags=["spaces"])
-templates = Jinja2Templates(directory="app/templates")
 
-UPLOAD_DIR = "app/static/uploads"
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+TABS = ("resource", "discussion", "checkpoint")
 
 
 # ---------------------------------------------------------------------------
@@ -53,6 +69,52 @@ def _is_member(db: Session, space_id: int, user_id: int) -> bool:
         .first()
         is not None
     )
+
+
+def _get_space(db: Session, space_key: str, allow_legacy: bool = False) -> Optional[Space]:
+    """Ambil Space dari ID publik di URL. Return None jika tidak valid/tidak ada."""
+    space_id = decode_id_or_legacy(space_key) if allow_legacy else decode_id(space_key)
+    return db.get(Space, space_id) if space_id else None
+
+
+def _member_space(db: Session, space_key: str, user: User, allow_legacy: bool = False) -> Optional[Space]:
+    """Ambil Space hanya jika user adalah anggotanya."""
+    space = _get_space(db, space_key, allow_legacy)
+    if space and _is_member(db, space.id, user.id):
+        return space
+    return None
+
+
+def _admin_space(db: Session, space_key: str, user: User) -> Optional[Space]:
+    """Ambil Space hanya jika user adalah admin-nya."""
+    space = _get_space(db, space_key)
+    if space and space.admin_id == user.id:
+        return space
+    return None
+
+
+def _get_thread(db: Session, space: Space, thread_key: str, allow_legacy: bool = False) -> Optional[SpaceThread]:
+    """Ambil thread dari ID publik, dan pastikan thread itu milik Space ini."""
+    thread_id = decode_id_or_legacy(thread_key) if allow_legacy else decode_id(thread_key)
+    if not thread_id:
+        return None
+    return (
+        db.query(SpaceThread)
+        .filter(SpaceThread.id == thread_id, SpaceThread.space_id == space.id)
+        .first()
+    )
+
+
+def _get_quiz(db: Session, space: Space, quiz_key: str, allow_legacy: bool = False) -> Optional[Quiz]:
+    """Ambil quiz dari ID publik, dan pastikan quiz itu milik Space ini."""
+    quiz_id = decode_id_or_legacy(quiz_key) if allow_legacy else decode_id(quiz_key)
+    if not quiz_id:
+        return None
+    return db.query(Quiz).filter(Quiz.id == quiz_id, Quiz.space_id == space.id).first()
+
+
+def _redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(url=url, status_code=303)
 
 
 def _gen_invite_code(db: Session) -> str:
@@ -76,6 +138,37 @@ def _enforce_anon(mode: AnonymityMode, is_anonymous_form: bool, author_id: int, 
     if mode == AnonymityMode.ANON_ONLY:
         return author_id != admin_id
     return is_anonymous_form
+
+
+def _author_name(author: Optional[User], is_anonymous: bool, space: Space) -> str:
+    """Nama yang ditampilkan untuk penulis thread/balasan sesuai mode anonimitas Space."""
+    if author is None:
+        return "Pengguna Tidak Dikenal"
+    return resolve_display_name(
+        author_id=author.id,
+        author_full_name=author.full_name,
+        author_batch_year=author.batch_year,
+        author_alias=author.anonymous_alias or generate_alias(author.id),
+        is_anonymous=is_anonymous,
+        space_anonymity_mode=space.anonymity_mode,
+        space_admin_id=space.admin_id,
+    )
+
+
+def _to_int(value) -> Optional[int]:
+    """int() yang tidak melempar exception untuk input form yang dimanipulasi."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _mark(answer) -> float:
+    """Nilai 'mark' sebuah opsi jawaban sebagai float (0 jika tidak valid)."""
+    try:
+        return float(answer.get("mark", 0)) if isinstance(answer, dict) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def classify_question(answers: list) -> str:
@@ -110,12 +203,18 @@ def parse_quiz_json(json_str: str) -> list:
         answers = q.get("answers", [])
         if not isinstance(answers, list):
             raise ValueError(f"Field 'answers' pada soal #{i + 1} harus berupa array.")
+        for j, a in enumerate(answers):
+            if not isinstance(a, dict):
+                raise ValueError(f"Jawaban #{j + 1} pada soal #{i + 1} harus berupa object.")
+            mark = a.get("mark", 0)
+            if isinstance(mark, bool) or not isinstance(mark, (int, float)):
+                raise ValueError(f"Field 'mark' pada soal #{i + 1} jawaban #{j + 1} harus berupa angka.")
         q["classified_type"] = classify_question(answers)
     return questions
 
 
 # ---------------------------------------------------------------------------
-# Routes: List, Create, Join, Detail Space
+# Routes: List, Create, Join
 # ---------------------------------------------------------------------------
 
 @router.get("", response_class=HTMLResponse)
@@ -123,7 +222,7 @@ def list_spaces(request: Request, db: Session = Depends(get_db)):
     """Tampilkan daftar Space yang diikuti oleh user."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
     memberships = db.query(SpaceMember).filter(SpaceMember.user_id == user.id).all()
     spaces = [m.space for m in memberships if m.space]
@@ -139,7 +238,7 @@ def create_space_form(request: Request, db: Session = Depends(get_db)):
     """Tampilkan form pembuatan Space baru."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
     return templates.TemplateResponse(
         "spaces/create.html",
@@ -158,7 +257,7 @@ def create_space_submit(
     """Simpan Space baru, buat invite_code 6 karakter, dan daftarkan pembuat sebagai admin & member."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
     if not title.strip():
         return templates.TemplateResponse(
@@ -172,7 +271,7 @@ def create_space_submit(
         mode_enum = AnonymityMode.USER_CHOICE
 
     new_space = Space(
-        title=title.strip(),
+        title=title.strip()[:200],
         description=description.strip(),
         invite_code=_gen_invite_code(db),
         admin_id=user.id,
@@ -182,11 +281,10 @@ def create_space_submit(
     db.commit()
     db.refresh(new_space)
 
-    member = SpaceMember(space_id=new_space.id, user_id=user.id)
-    db.add(member)
+    db.add(SpaceMember(space_id=new_space.id, user_id=user.id))
     db.commit()
 
-    return RedirectResponse(url=f"/spaces/{new_space.id}", status_code=303)
+    return _redirect(space_url(new_space.id, new_space.title))
 
 
 @router.get("/join", response_class=HTMLResponse)
@@ -194,7 +292,7 @@ def join_space_form(request: Request, db: Session = Depends(get_db)):
     """Tampilkan form bergabung ke Space melalui kode undangan."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
     return templates.TemplateResponse(
         "spaces/join.html",
@@ -211,7 +309,7 @@ def join_space_submit(
     """Proses bergabung ke Space menggunakan kode undangan 6 karakter."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
     code_clean = invite_code.strip().upper()
     space = db.query(Space).filter(Space.invite_code == code_clean).first()
@@ -225,12 +323,30 @@ def join_space_submit(
         db.add(SpaceMember(space_id=space.id, user_id=user.id))
         db.commit()
 
-    return RedirectResponse(url=f"/spaces/{space.id}", status_code=303)
+    return _redirect(space_url(space.id, space.title))
 
 
-@router.get("/{space_id}", response_class=HTMLResponse)
+# ---------------------------------------------------------------------------
+# Routes: Detail Space
+# ---------------------------------------------------------------------------
+
+@router.get("/{space_key}", include_in_schema=False)
+def space_detail_redirect(space_key: str, request: Request, tab: str = "", db: Session = Depends(get_db)):
+    """URL tanpa slug / URL lama (/spaces/3) -> URL kanonik."""
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+    # Cek anggota dulu supaya judul Space (slug) tidak bocor ke non-anggota
+    space = _member_space(db, space_key, user, allow_legacy=True)
+    if not space:
+        return _redirect("/spaces")
+    return _redirect(space_url(space.id, space.title, tab if tab in TABS else None))
+
+
+@router.get("/{space_key}/{slug}/", response_class=HTMLResponse)
 def space_detail(
-    space_id: int,
+    space_key: str,
+    slug: str,
     request: Request,
     tab: str = "resource",
     db: Session = Depends(get_db),
@@ -238,11 +354,15 @@ def space_detail(
     """Tampilkan detail Space dengan 3 tab: resource, discussion, checkpoint."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
+
+    active_tab = tab if tab in TABS else "resource"
+    if slug != slugify(space.title):
+        return _redirect(space_url(space.id, space.title, active_tab))
 
     resources = (
         db.query(SpaceResource)
@@ -257,27 +377,17 @@ def space_detail(
         .order_by(SpaceThread.created_at.desc())
         .all()
     )
-    threads_data = []
-    for t in raw_threads:
-        display_name = resolve_display_name(
-            author_id=t.author.id,
-            full_name=t.author.full_name,
-            batch_year=t.author.batch_year,
-            alias=t.author.anonymous_alias or f"Anonim #{t.author.id}",
-            is_anonymous=t.is_anonymous,
-            space_mode=space.anonymity_mode,
-            space_admin_id=space.admin_id,
-        )
-        threads_data.append(
-            {
-                "id": t.id,
-                "title": t.title,
-                "body": t.body,
-                "display_name": display_name,
-                "reply_count": len(t.replies),
-                "created_at": t.created_at,
-            }
-        )
+    threads_data = [
+        {
+            "id": t.id,
+            "title": t.title,
+            "body": t.body,
+            "display_name": _author_name(t.author, t.is_anonymous, space),
+            "reply_count": len(t.replies),
+            "created_at": t.created_at,
+        }
+        for t in raw_threads
+    ]
 
     quizzes = (
         db.query(Quiz)
@@ -285,10 +395,15 @@ def space_detail(
         .order_by(Quiz.created_at.desc())
         .all()
     )
-    user_submissions = {
-        sub.quiz_id: sub
-        for sub in db.query(QuizSubmission).filter(QuizSubmission.user_id == user.id).all()
-    }
+    # Diurutkan dari yang terlama, jadi submission terbaru yang tersimpan di dict
+    submissions = (
+        db.query(QuizSubmission)
+        .join(Quiz, Quiz.id == QuizSubmission.quiz_id)
+        .filter(QuizSubmission.user_id == user.id, Quiz.space_id == space.id)
+        .order_by(QuizSubmission.submitted_at.asc(), QuizSubmission.id.asc())
+        .all()
+    )
+    user_submissions = {sub.quiz_id: sub for sub in submissions}
 
     return templates.TemplateResponse(
         "spaces/detail.html",
@@ -296,7 +411,7 @@ def space_detail(
             "request": request,
             "session_user": user,
             "space": space,
-            "active_tab": tab if tab in ("resource", "discussion", "checkpoint") else "resource",
+            "active_tab": active_tab,
             "is_admin": space.admin_id == user.id,
             "resources": resources,
             "threads": threads_data,
@@ -310,26 +425,40 @@ def space_detail(
 # Routes: Tab Resource
 # ---------------------------------------------------------------------------
 
-@router.get("/{space_id}/resources/add", response_class=HTMLResponse)
-def add_resource_form(space_id: int, request: Request, db: Session = Depends(get_db)):
-    """Form tambah resource materi (khusus admin Space)."""
-    user = _get_user(request, db)
-    if not user:
-        return RedirectResponse(url="/login", status_code=303)
-
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or space.admin_id != user.id:
-        return RedirectResponse(url=f"/spaces/{space_id}?tab=resource", status_code=303)
-
+def _resource_form(request: Request, user: User, space: Space, error: Optional[str] = None,
+                   form: Optional[dict] = None, status_code: int = 200):
     return templates.TemplateResponse(
         "spaces/resource_add.html",
-        {"request": request, "session_user": user, "space": space, "error": None},
+        {
+            "request": request,
+            "session_user": user,
+            "space": space,
+            "error": error,
+            "form": form or {},
+            "max_upload_mb": file_storage.MAX_UPLOAD_MB,
+            "allowed_extensions": file_storage.ALLOWED_EXTENSIONS_LABEL,
+        },
+        status_code=status_code,
     )
 
 
-@router.post("/{space_id}/resources/add", response_class=HTMLResponse)
+@router.get("/{space_key}/resources/add", response_class=HTMLResponse)
+def add_resource_form(space_key: str, request: Request, db: Session = Depends(get_db)):
+    """Form tambah resource materi (khusus admin Space)."""
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+
+    space = _admin_space(db, space_key, user)
+    if not space:
+        return _redirect(f"/spaces/{space_key}?tab=resource")
+
+    return _resource_form(request, user, space)
+
+
+@router.post("/{space_key}/resources/add", response_class=HTMLResponse)
 def add_resource_submit(
-    space_id: int,
+    space_key: str,
     request: Request,
     title: str = Form(...),
     content_md: str = Form(""),
@@ -340,47 +469,103 @@ def add_resource_submit(
     """Simpan resource materi baru beserta file upload jika ada."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or space.admin_id != user.id:
-        return RedirectResponse(url=f"/spaces/{space_id}?tab=resource", status_code=303)
+    space = _admin_space(db, space_key, user)
+    if not space:
+        return _redirect(f"/spaces/{space_key}?tab=resource")
 
-    file_or_link_url = external_link.strip() if external_link.strip() else None
+    form = {"title": title, "content_md": content_md, "external_link": external_link}
+
+    if not title.strip():
+        return _resource_form(request, user, space, "Judul materi wajib diisi.", form, 400)
+
+    file_or_link_url = None
+    if external_link.strip():
+        file_or_link_url = safe_http_url(external_link)
+        if not file_or_link_url:
+            return _resource_form(
+                request, user, space,
+                "Tautan eksternal harus diawali http:// atau https://.", form, 400,
+            )
 
     if file and file.filename:
-        safe_name = f"space_{space_id}_{random.randint(1000,9999)}_{os.path.basename(file.filename)}"
-        dest_path = os.path.join(UPLOAD_DIR, safe_name)
-        with open(dest_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        file_or_link_url = f"/static/uploads/{safe_name}"
+        try:
+            file_or_link_url = file_storage.save_upload(space.id, file)
+        except file_storage.UploadError as exc:
+            return _resource_form(request, user, space, str(exc), form, 400)
 
-    resource = SpaceResource(
+    db.add(SpaceResource(
         space_id=space.id,
-        title=title.strip(),
+        title=title.strip()[:200],
         content_md=content_md.strip(),
         file_or_link_url=file_or_link_url,
-    )
-    db.add(resource)
+    ))
     db.commit()
 
-    return RedirectResponse(url=f"/spaces/{space.id}?tab=resource", status_code=303)
+    return _redirect(space_url(space.id, space.title, "resource"))
+
+
+@router.get("/{space_key}/resources/{resource_key}/file")
+def open_resource_file(space_key: str, resource_key: str, request: Request, db: Session = Depends(get_db)):
+    """
+    Buka file materi. Hanya anggota Space yang boleh. File di Supabase Storage
+    dibuka lewat signed URL yang berlaku 5 menit.
+    """
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
+
+    resource_id = decode_id(resource_key)
+    resource = (
+        db.query(SpaceResource)
+        .filter(SpaceResource.id == resource_id, SpaceResource.space_id == space.id)
+        .first()
+        if resource_id else None
+    )
+    if not resource or not resource.file_or_link_url:
+        return _redirect(space_url(space.id, space.title, "resource"))
+
+    link = safe_http_url(resource.file_or_link_url)
+    if link:
+        return RedirectResponse(url=link, status_code=302)
+
+    stored = file_storage.resolve_file(resource.file_or_link_url)
+    if not stored:
+        return HTMLResponse(
+            "<p>File materi ini sudah tidak tersedia. Minta admin Space untuk mengunggah ulang.</p>",
+            status_code=404,
+        )
+    if stored.redirect_url:
+        return RedirectResponse(url=stored.redirect_url, status_code=302)
+
+    return FileResponse(
+        stored.local_path,
+        media_type=stored.media_type,
+        filename=stored.download_name,
+        content_disposition_type="inline" if stored.inline else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 # ---------------------------------------------------------------------------
 # Routes: Tab Discussion
 # ---------------------------------------------------------------------------
 
-@router.get("/{space_id}/threads/new", response_class=HTMLResponse)
-def new_thread_form(space_id: int, request: Request, db: Session = Depends(get_db)):
+@router.get("/{space_key}/threads/new", response_class=HTMLResponse)
+def new_thread_form(space_key: str, request: Request, db: Session = Depends(get_db)):
     """Form buat thread diskusi baru di Space."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
     return templates.TemplateResponse(
         "spaces/thread_new.html",
@@ -393,9 +578,9 @@ def new_thread_form(space_id: int, request: Request, db: Session = Depends(get_d
     )
 
 
-@router.post("/{space_id}/threads/new", response_class=HTMLResponse)
+@router.post("/{space_key}/threads/new", response_class=HTMLResponse)
 def new_thread_submit(
-    space_id: int,
+    space_key: str,
     request: Request,
     title: str = Form(...),
     body: str = Form(...),
@@ -405,78 +590,71 @@ def new_thread_submit(
     """Simpan thread diskusi baru dengan penegakan aturan anonimitas Space."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
-    final_anon = _enforce_anon(space.anonymity_mode, is_anonymous, user.id, space.admin_id)
+    if not title.strip() or not body.strip():
+        return _redirect(f"/spaces/{space_key}/threads/new")
 
     thread = SpaceThread(
         space_id=space.id,
         author_id=user.id,
-        title=title.strip(),
+        title=title.strip()[:300],
         body=body.strip(),
-        is_anonymous=final_anon,
+        is_anonymous=_enforce_anon(space.anonymity_mode, is_anonymous, user.id, space.admin_id),
     )
     db.add(thread)
     db.commit()
     db.refresh(thread)
 
-    return RedirectResponse(url=f"/spaces/{space.id}/threads/{thread.id}", status_code=303)
+    return _redirect(thread_url(space.id, thread.id, thread.title))
 
 
-@router.get("/{space_id}/threads/{thread_id}", response_class=HTMLResponse)
+@router.get("/{space_key}/threads/{thread_key}", include_in_schema=False)
+def thread_detail_redirect(space_key: str, thread_key: str, request: Request, db: Session = Depends(get_db)):
+    """URL thread tanpa slug / URL lama (/spaces/3/threads/4) -> URL kanonik."""
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+    space = _member_space(db, space_key, user, allow_legacy=True)
+    thread = _get_thread(db, space, thread_key, allow_legacy=True) if space else None
+    if not thread:
+        return _redirect("/spaces")
+    return _redirect(thread_url(space.id, thread.id, thread.title))
+
+
+@router.get("/{space_key}/threads/{thread_key}/{slug}/", response_class=HTMLResponse)
 def thread_detail(
-    space_id: int, thread_id: int, request: Request, db: Session = Depends(get_db)
+    space_key: str, thread_key: str, slug: str, request: Request, db: Session = Depends(get_db)
 ):
     """Tampilkan detail thread diskusi beserta seluruh balasan."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
-    thread = (
-        db.query(SpaceThread)
-        .filter(SpaceThread.id == thread_id, SpaceThread.space_id == space.id)
-        .first()
-    )
+    thread = _get_thread(db, space, thread_key)
     if not thread:
-        return RedirectResponse(url=f"/spaces/{space.id}?tab=discussion", status_code=303)
+        return _redirect(space_url(space.id, space.title, "discussion"))
 
-    thread_author_name = resolve_display_name(
-        author_id=thread.author.id,
-        full_name=thread.author.full_name,
-        batch_year=thread.author.batch_year,
-        alias=thread.author.anonymous_alias or f"Anonim #{thread.author.id}",
-        is_anonymous=thread.is_anonymous,
-        space_mode=space.anonymity_mode,
-        space_admin_id=space.admin_id,
-    )
+    if slug != slugify(thread.title):
+        return _redirect(thread_url(space.id, thread.id, thread.title))
 
-    replies_data = []
-    for r in sorted(thread.replies, key=lambda x: x.created_at):
-        r_name = resolve_display_name(
-            author_id=r.author.id,
-            full_name=r.author.full_name,
-            batch_year=r.author.batch_year,
-            alias=r.author.anonymous_alias or f"Anonim #{r.author.id}",
-            is_anonymous=r.is_anonymous,
-            space_mode=space.anonymity_mode,
-            space_admin_id=space.admin_id,
-        )
-        replies_data.append(
-            {
-                "id": r.id,
-                "body": r.body,
-                "display_name": r_name,
-                "created_at": r.created_at,
-            }
-        )
+    replies_data = [
+        {
+            "id": r.id,
+            "body": r.body,
+            "display_name": _author_name(r.author, r.is_anonymous, space),
+            "created_at": r.created_at,
+        }
+        for r in sorted(thread.replies, key=lambda x: x.created_at)
+    ]
 
     return templates.TemplateResponse(
         "spaces/thread_detail.html",
@@ -485,17 +663,17 @@ def thread_detail(
             "session_user": user,
             "space": space,
             "thread": thread,
-            "thread_author_name": thread_author_name,
+            "thread_author_name": _author_name(thread.author, thread.is_anonymous, space),
             "replies": replies_data,
             "is_admin": space.admin_id == user.id,
         },
     )
 
 
-@router.post("/{space_id}/threads/{thread_id}/reply", response_class=HTMLResponse)
+@router.post("/{space_key}/threads/{thread_key}/reply", response_class=HTMLResponse)
 def reply_thread_submit(
-    space_id: int,
-    thread_id: int,
+    space_key: str,
+    thread_key: str,
     request: Request,
     body: str = Form(...),
     is_anonymous: bool = Form(False),
@@ -504,70 +682,84 @@ def reply_thread_submit(
     """Simpan balasan pada thread diskusi Space."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
-    final_anon = _enforce_anon(space.anonymity_mode, is_anonymous, user.id, space.admin_id)
+    # Thread harus ada DAN milik Space ini. Dulu tidak dicek, sehingga ID
+    # thread yang salah memicu error foreign key (500) dan anggota satu Space
+    # bisa membalas thread di Space lain.
+    thread = _get_thread(db, space, thread_key)
+    if not thread:
+        return _redirect(space_url(space.id, space.title, "discussion"))
 
-    reply = SpaceReply(
-        thread_id=thread_id,
-        author_id=user.id,
-        body=body.strip(),
-        is_anonymous=final_anon,
-    )
-    db.add(reply)
-    db.commit()
+    if body.strip():
+        db.add(SpaceReply(
+            thread_id=thread.id,
+            author_id=user.id,
+            body=body.strip(),
+            is_anonymous=_enforce_anon(space.anonymity_mode, is_anonymous, user.id, space.admin_id),
+        ))
+        db.commit()
 
-    return RedirectResponse(url=f"/spaces/{space.id}/threads/{thread_id}", status_code=303)
+    return _redirect(thread_url(space.id, thread.id, thread.title))
 
 
 # ---------------------------------------------------------------------------
 # Routes: Tab Checkpoint (Quiz)
 # ---------------------------------------------------------------------------
 
-@router.get("/{space_id}/quizzes/create", response_class=HTMLResponse)
-def create_quiz_form(space_id: int, request: Request, db: Session = Depends(get_db)):
-    """Form pembuatan quiz baru (khusus admin Space)."""
-    user = _get_user(request, db)
-    if not user:
-        return RedirectResponse(url="/login", status_code=303)
+SAMPLE_QUIZ_JSON = json.dumps(
+    [
+        {
+            "question": "Apa output dari print(2 ** 3) di Python?",
+            "answers": [
+                {"text": "6", "mark": 0},
+                {"text": "8", "mark": 10},
+                {"text": "9", "mark": 0},
+            ],
+        }
+    ],
+    indent=2,
+)
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or space.admin_id != user.id:
-        return RedirectResponse(url=f"/spaces/{space_id}?tab=checkpoint", status_code=303)
 
-    sample_json = json.dumps(
-        [
-            {
-                "question": "Apa output dari print(2 ** 3) di Python?",
-                "answers": [
-                    {"text": "6", "mark": 0},
-                    {"text": "8", "mark": 10},
-                    {"text": "9", "mark": 0},
-                ],
-            }
-        ],
-        indent=2,
-    )
-
+def _quiz_form(request: Request, user: User, space: Space, error: Optional[str] = None,
+               form: Optional[dict] = None, status_code: int = 200):
+    form = form or {}
     return templates.TemplateResponse(
         "spaces/quiz_create.html",
         {
             "request": request,
             "session_user": user,
             "space": space,
-            "error": None,
-            "sample_json": sample_json,
+            "error": error,
+            "form": form,
+            "sample_json": form.get("questions_json") or SAMPLE_QUIZ_JSON,
         },
+        status_code=status_code,
     )
 
 
-@router.post("/{space_id}/quizzes/create", response_class=HTMLResponse)
+@router.get("/{space_key}/quizzes/create", response_class=HTMLResponse)
+def create_quiz_form(space_key: str, request: Request, db: Session = Depends(get_db)):
+    """Form pembuatan quiz baru (khusus admin Space)."""
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+
+    space = _admin_space(db, space_key, user)
+    if not space:
+        return _redirect(f"/spaces/{space_key}?tab=checkpoint")
+
+    return _quiz_form(request, user, space)
+
+
+@router.post("/{space_key}/quizzes/create", response_class=HTMLResponse)
 def create_quiz_submit(
-    space_id: int,
+    space_key: str,
     request: Request,
     title: str = Form(...),
     description: str = Form(""),
@@ -579,11 +771,19 @@ def create_quiz_submit(
     """Simpan quiz baru setelah validasi format JSON soal."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or space.admin_id != user.id:
-        return RedirectResponse(url=f"/spaces/{space_id}?tab=checkpoint", status_code=303)
+    space = _admin_space(db, space_key, user)
+    if not space:
+        return _redirect(f"/spaces/{space_key}?tab=checkpoint")
+
+    form = {
+        "title": title, "description": description, "quiz_type": quiz_type,
+        "external_url": external_url, "questions_json": questions_json,
+    }
+
+    if not title.strip():
+        return _quiz_form(request, user, space, "Judul quiz wajib diisi.", form, 400)
 
     try:
         q_type_enum = QuizType(quiz_type)
@@ -591,55 +791,71 @@ def create_quiz_submit(
         q_type_enum = QuizType.NATIVE
 
     parsed_json_str = None
+    clean_external_url = None
     if q_type_enum == QuizType.NATIVE:
         try:
-            parsed = parse_quiz_json(questions_json)
-            parsed_json_str = json.dumps(parsed)
+            parsed_json_str = json.dumps(parse_quiz_json(questions_json))
         except Exception as exc:
-            return templates.TemplateResponse(
-                "spaces/quiz_create.html",
-                {
-                    "request": request,
-                    "session_user": user,
-                    "space": space,
-                    "error": f"Format JSON tidak valid: {exc}",
-                    "sample_json": questions_json,
-                },
+            return _quiz_form(request, user, space, f"Format JSON tidak valid: {exc}", form, 400)
+    else:
+        clean_external_url = safe_http_url(external_url)
+        if not clean_external_url:
+            return _quiz_form(
+                request, user, space,
+                "Quiz EXTERNAL wajib memiliki link yang diawali http:// atau https://.", form, 400,
             )
 
-    quiz = Quiz(
+    db.add(Quiz(
         space_id=space.id,
-        title=title.strip(),
+        title=title.strip()[:200],
         description=description.strip(),
         quiz_type=q_type_enum,
-        external_url=external_url.strip() if q_type_enum == QuizType.EXTERNAL else None,
+        external_url=clean_external_url,
         questions_json=parsed_json_str,
-    )
-    db.add(quiz)
+    ))
     db.commit()
 
-    return RedirectResponse(url=f"/spaces/{space.id}?tab=checkpoint", status_code=303)
+    return _redirect(space_url(space.id, space.title, "checkpoint"))
 
 
-@router.get("/{space_id}/quizzes/{quiz_id}", response_class=HTMLResponse)
+@router.get("/{space_key}/quizzes/{quiz_key}", include_in_schema=False)
+def take_quiz_redirect(space_key: str, quiz_key: str, request: Request, db: Session = Depends(get_db)):
+    """URL quiz tanpa slug / URL lama -> URL kanonik."""
+    user = _get_user(request, db)
+    if not user:
+        return _redirect("/login")
+    space = _member_space(db, space_key, user, allow_legacy=True)
+    quiz = _get_quiz(db, space, quiz_key, allow_legacy=True) if space else None
+    if not quiz:
+        return _redirect("/spaces")
+    return _redirect(quiz_url(space.id, quiz.id, quiz.title))
+
+
+@router.get("/{space_key}/quizzes/{quiz_key}/{slug}/", response_class=HTMLResponse)
 def take_quiz_page(
-    space_id: int, quiz_id: int, request: Request, db: Session = Depends(get_db)
+    space_key: str, quiz_key: str, slug: str, request: Request, db: Session = Depends(get_db)
 ):
     """Halaman pengerjaan quiz oleh anggota Space."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
-    quiz = db.query(Quiz).filter(Quiz.id == quiz_id, Quiz.space_id == space.id).first()
+    quiz = _get_quiz(db, space, quiz_key)
     if not quiz:
-        return RedirectResponse(url=f"/spaces/{space.id}?tab=checkpoint", status_code=303)
+        return _redirect(space_url(space.id, space.title, "checkpoint"))
 
-    if quiz.quiz_type == QuizType.EXTERNAL and quiz.external_url:
-        return RedirectResponse(url=quiz.external_url, status_code=303)
+    if quiz.quiz_type == QuizType.EXTERNAL:
+        link = safe_http_url(quiz.external_url)
+        if link:
+            return RedirectResponse(url=link, status_code=303)
+        return _redirect(space_url(space.id, space.title, "checkpoint"))
+
+    if slug != slugify(quiz.title):
+        return _redirect(quiz_url(space.id, quiz.id, quiz.title))
 
     questions = json.loads(quiz.questions_json) if quiz.questions_json else []
     return templates.TemplateResponse(
@@ -654,22 +870,22 @@ def take_quiz_page(
     )
 
 
-@router.post("/{space_id}/quizzes/{quiz_id}/submit", response_class=HTMLResponse)
+@router.post("/{space_key}/quizzes/{quiz_key}/submit", response_class=HTMLResponse)
 async def submit_quiz(
-    space_id: int, quiz_id: int, request: Request, db: Session = Depends(get_db)
+    space_key: str, quiz_key: str, request: Request, db: Session = Depends(get_db)
 ):
     """Hitung skor pengerjaan quiz dan simpan ke database."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    if not space or not _is_member(db, space.id, user.id):
-        return RedirectResponse(url="/spaces", status_code=303)
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
 
-    quiz = db.query(Quiz).filter(Quiz.id == quiz_id, Quiz.space_id == space.id).first()
-    if not quiz:
-        return RedirectResponse(url=f"/spaces/{space.id}?tab=checkpoint", status_code=303)
+    quiz = _get_quiz(db, space, quiz_key)
+    if not quiz or quiz.quiz_type != QuizType.NATIVE:
+        return _redirect(space_url(space.id, space.title, "checkpoint"))
 
     form_data = await request.form()
     questions = json.loads(quiz.questions_json) if quiz.questions_json else []
@@ -678,24 +894,25 @@ async def submit_quiz(
     user_answers = {}
 
     for idx, q in enumerate(questions):
-        q_type = q.get("classified_type", classify_question(q.get("answers", [])))
+        answers = q.get("answers", [])
+        q_type = q.get("classified_type", classify_question(answers))
         field_name = f"q_{idx}"
         if q_type == "ESSAY":
-            ans_text = form_data.get(field_name, "")
-            user_answers[str(idx)] = ans_text
+            user_answers[str(idx)] = str(form_data.get(field_name, ""))[:5000]
         elif q_type == "MULTIPLE_CHOICE":
-            selected_indices = [int(v) for v in form_data.getlist(field_name)]
-            user_answers[str(idx)] = selected_indices
-            for ans_idx in selected_indices:
-                if 0 <= ans_idx < len(q["answers"]):
-                    total_score += float(q["answers"][ans_idx].get("mark", 0))
+            # Nilai yang bukan angka/di luar jangkauan/duplikat diabaikan
+            selected = []
+            for raw in form_data.getlist(field_name):
+                ans_idx = _to_int(raw)
+                if ans_idx is not None and 0 <= ans_idx < len(answers) and ans_idx not in selected:
+                    selected.append(ans_idx)
+            user_answers[str(idx)] = selected
+            total_score += sum(_mark(answers[i]) for i in selected)
         else:
-            val = form_data.get(field_name)
-            if val is not None and val != "":
-                ans_idx = int(val)
+            ans_idx = _to_int(form_data.get(field_name))
+            if ans_idx is not None and 0 <= ans_idx < len(answers):
                 user_answers[str(idx)] = ans_idx
-                if 0 <= ans_idx < len(q["answers"]):
-                    total_score += float(q["answers"][ans_idx].get("mark", 0))
+                total_score += _mark(answers[ans_idx])
             else:
                 user_answers[str(idx)] = None
 
@@ -709,39 +926,47 @@ async def submit_quiz(
     db.commit()
     db.refresh(submission)
 
-    return RedirectResponse(
-        url=f"/spaces/{space.id}/quizzes/{quiz.id}/result/{submission.id}",
-        status_code=303,
-    )
+    return _redirect(quiz_result_url(space.id, quiz.id, submission.id))
 
 
-@router.get("/{space_id}/quizzes/{quiz_id}/result/{sub_id}", response_class=HTMLResponse)
+@router.get("/{space_key}/quizzes/{quiz_key}/result/{sub_key}", response_class=HTMLResponse)
 def quiz_result_page(
-    space_id: int,
-    quiz_id: int,
-    sub_id: int,
+    space_key: str,
+    quiz_key: str,
+    sub_key: str,
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Tampilkan hasil pengerjaan dan skor quiz."""
+    """Tampilkan hasil pengerjaan dan skor quiz (hanya untuk pemilik submission)."""
     user = _get_user(request, db)
     if not user:
-        return RedirectResponse(url="/login", status_code=303)
+        return _redirect("/login")
 
-    space = db.query(Space).filter(Space.id == space_id).first()
-    quiz = db.query(Quiz).filter(Quiz.id == quiz_id, Quiz.space_id == space.id).first()
+    # Dulu space.id dipakai sebelum dicek None (500), dan siapa pun yang
+    # login bisa melihat hasil quiz orang lain dengan menebak ID.
+    space = _member_space(db, space_key, user)
+    if not space:
+        return _redirect("/spaces")
+
+    quiz = _get_quiz(db, space, quiz_key)
+    sub_id = decode_id(sub_key)
     submission = (
         db.query(QuizSubmission)
-        .filter(QuizSubmission.id == sub_id, QuizSubmission.quiz_id == quiz_id)
+        .filter(
+            QuizSubmission.id == sub_id,
+            QuizSubmission.quiz_id == quiz.id,
+            QuizSubmission.user_id == user.id,
+        )
         .first()
+        if quiz and sub_id else None
     )
-    if not space or not quiz or not submission:
-        return RedirectResponse(url=f"/spaces/{space_id}?tab=checkpoint", status_code=303)
+    if not quiz or not submission:
+        return _redirect(space_url(space.id, space.title, "checkpoint"))
 
     questions = json.loads(quiz.questions_json) if quiz.questions_json else []
     user_answers = json.loads(submission.answers_json) if submission.answers_json else {}
     max_score = sum(
-        sum(max(0.0, float(a.get("mark", 0))) for a in q.get("answers", []))
+        sum(max(0.0, _mark(a)) for a in q.get("answers", []))
         for q in questions
     )
 

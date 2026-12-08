@@ -21,13 +21,13 @@
 
         <!-- Tab Navigation -->
         <div class="tab-bar" style="margin-top:20px;">
-            <a href="/spaces/{{ space.id }}?tab=resource" class="tab-item {% if active_tab == 'resource' %}active{% endif %}">
+            <a href="{{ space_url(space.id, space.title, 'resource') }}" class="tab-item {% if active_tab == 'resource' %}active{% endif %}">
                 Resource ({{ resources|length }})
             </a>
-            <a href="/spaces/{{ space.id }}?tab=discussion" class="tab-item {% if active_tab == 'discussion' %}active{% endif %}">
+            <a href="{{ space_url(space.id, space.title, 'discussion') }}" class="tab-item {% if active_tab == 'discussion' %}active{% endif %}">
                 Discussion ({{ threads|length }})
             </a>
-            <a href="/spaces/{{ space.id }}?tab=checkpoint" class="tab-item {% if active_tab == 'checkpoint' %}active{% endif %}">
+            <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" class="tab-item {% if active_tab == 'checkpoint' %}active{% endif %}">
                 Checkpoint ({{ quizzes|length }})
             </a>
         </div>
@@ -38,7 +38,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <h2 style="font-size:18px; font-weight:700; margin:0;">Materi & Referensi</h2>
         {% if is_admin %}
-        <a href="/spaces/{{ space.id }}/resources/add" class="btn btn-primary btn-sm">+ Tambah Materi</a>
+        <a href="/spaces/{{ pid(space.id) }}/resources/add" class="btn btn-primary btn-sm">+ Tambah Materi</a>
         {% endif %}
     </div>
 
@@ -54,8 +54,9 @@
                     {% endif %}
                     <span style="font-size:12px; color:var(--color-secondary);">Diunggah {{ res.created_at.strftime('%d %b %Y, %H:%M') }}</span>
                 </div>
-                {% if res.file_or_link_url %}
-                <a href="{{ res.file_or_link_url }}" target="_blank" class="btn btn-secondary btn-sm">Buka / Unduh</a>
+                {% set res_href = resource_href(space.id, res) %}
+                {% if res_href %}
+                <a href="{{ res_href }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Buka / Unduh</a>
                 {% endif %}
             </div>
         </div>
@@ -71,13 +72,13 @@
     {% elif active_tab == 'discussion' %}
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <h2 style="font-size:18px; font-weight:700; margin:0;">Diskusi Kelompok</h2>
-        <a href="/spaces/{{ space.id }}/threads/new" class="btn btn-primary btn-sm">+ Mulai Diskusi</a>
+        <a href="/spaces/{{ pid(space.id) }}/threads/new" class="btn btn-primary btn-sm">+ Mulai Diskusi</a>
     </div>
 
     {% if threads %}
     <div style="display:flex; flex-direction:column; gap:12px;">
         {% for th in threads %}
-        <a href="/spaces/{{ space.id }}/threads/{{ th.id }}" class="card" style="padding:18px 20px; text-decoration:none; color:inherit; display:block;"
+        <a href="{{ thread_url(space.id, th.id, th.title) }}" class="card" style="padding:18px 20px; text-decoration:none; color:inherit; display:block;"
            onmouseover="this.style.borderColor='var(--color-orange)'" onmouseout="this.style.borderColor='var(--color-border)'">
             <h3 style="font-size:16px; font-weight:700; margin:0 0 6px;">{{ th.title }}</h3>
             <p style="font-size:14px; color:var(--color-secondary); margin:0 0 12px;">{{ th.body[:160] }}{% if th.body|length > 160 %}...{% endif %}</p>
@@ -99,7 +100,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <h2 style="font-size:18px; font-weight:700; margin:0;">Checkpoint & Evaluasi</h2>
         {% if is_admin %}
-        <a href="/spaces/{{ space.id }}/quizzes/create" class="btn btn-primary btn-sm">+ Buat Quiz</a>
+        <a href="/spaces/{{ pid(space.id) }}/quizzes/create" class="btn btn-primary btn-sm">+ Buat Quiz</a>
         {% endif %}
     </div>
 
@@ -120,9 +121,9 @@
             </div>
             <div style="display:flex; gap:8px;">
                 {% if sub %}
-                <a href="/spaces/{{ space.id }}/quizzes/{{ qz.id }}/result/{{ sub.id }}" class="btn btn-secondary btn-sm">Lihat Hasil</a>
+                <a href="{{ quiz_result_url(space.id, qz.id, sub.id) }}" class="btn btn-secondary btn-sm">Lihat Hasil</a>
                 {% endif %}
-                <a href="/spaces/{{ space.id }}/quizzes/{{ qz.id }}" class="btn btn-primary btn-sm">
+                <a href="{{ quiz_url(space.id, qz.id, qz.title) }}" class="btn btn-primary btn-sm">
                     {% if sub %}Kerjakan Ulang{% else %}Mulai Quiz{% endif %}
                 </a>
             </div>

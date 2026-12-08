@@ -1,0 +1,12 @@
+{# Tombol upvote. Dipakai di feed, halaman thread, dan respons HTMX /qna/upvote. #}
+{% macro upvote_button(kind, target_id, count, voted) -%}
+<button
+    hx-post="/qna/upvote/{{ kind }}/{{ pid(target_id) }}"
+    hx-target="this" hx-swap="outerHTML"
+    class="upvote-btn {% if voted %}voted{% endif %}"
+>
+    <svg width="14" height="14" fill="{% if voted %}var(--color-orange){% else %}none{% endif %}"
+        stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    {{ count }}
+</button>
+{%- endmacro %}

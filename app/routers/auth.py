@@ -2,7 +2,6 @@ import os
 import re
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from passlib.context import CryptContext
 
@@ -10,12 +9,61 @@ from app.database import get_db
 from app.models import User
 from app.services.identity_service import generate_alias
 from app.services.supabase_client import supabase
+from app.templating import templates
 
 router = APIRouter(tags=["Authentication"])
-templates = Jinja2Templates(directory="app/templates")
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 ALLOWED_DOMAIN = os.getenv("ALLOWED_EMAIL_DOMAIN", "")
+PKCE_SESSION_KEY = "oauth_code_verifier"
+
+
+def _email_allowed(email: str) -> bool:
+    """
+    Cek domain email universitas. Domain harus sama persis atau subdomain:
+    ALLOWED_EMAIL_DOMAIN=ui.ac.id -> budi@ui.ac.id dan budi@cs.ui.ac.id lolos,
+    tapi budi@evilui.ac.id tidak (dulu lolos karena hanya dicek endswith).
+    """
+    if not ALLOWED_DOMAIN:
+        return True
+    allowed = ALLOWED_DOMAIN.strip().lstrip("@").lower()
+    _, at, domain = (email or "").rpartition("@")
+    if not at:
+        return False
+    domain = domain.lower()
+    return domain == allowed or domain.endswith("." + allowed)
+
+
+def _verify_password(password: str, password_hash: str) -> bool:
+    """
+    Akun dari Google OAuth punya password_hash kosong. passlib melempar
+    exception untuk hash kosong/tidak dikenal, jadi dulu login form dengan
+    username akun Google menghasilkan 500. Sekarang dianggap password salah.
+    """
+    if not password_hash:
+        return False
+    try:
+        return pwd_context.verify(password, password_hash)
+    except (ValueError, TypeError):
+        return False
+
+
+def _take_pkce_verifier() -> str | None:
+    """
+    Ambil code_verifier PKCE yang baru dibuat supabase-py lalu hapus dari
+    client. supabase-py menyimpannya di storage client global, sehingga
+    dua orang yang login bersamaan saling menimpa verifier dan salah satunya
+    gagal login. Verifier dipindah ke cookie sesi masing-masing user.
+    """
+    auth_client = supabase.auth
+    storage = getattr(auth_client, "_storage", None)
+    storage_key = getattr(auth_client, "_storage_key", None)
+    if storage is None or storage_key is None:
+        return None
+    key = f"{storage_key}-code-verifier"
+    verifier = storage.get_item(key)
+    storage.remove_item(key)
+    return verifier
 
 
 def _get_user(request: Request, db: Session) -> User | None:
@@ -62,28 +110,12 @@ def _find_or_create_user(db: Session, email: str, full_name: str) -> User:
 # GOOGLE OAUTH
 # ═══════════════════════════════════════════
 
-# @router.get("/login/google")
-# def login_google(request: Request):
-#     """
-#     Redirect ke halaman login Google via Supabase OAuth.
-#     Supabase yang mengurus komunikasi dengan Google.
-#     """
-#     if not supabase:
-#         return RedirectResponse(url="/login", status_code=302)
-
-#     redirect_url = os.getenv(
-#         "OAUTH_REDIRECT_URL",
-#         str(request.base_url).rstrip("/") + "/auth/callback"
-#     )
-
-#     response = supabase.auth.sign_in_with_oauth({
-#         "provider": "google",
-#         "options": {"redirect_to": redirect_url},
-#     })
-#     return RedirectResponse(url=response.url)
-
 @router.get("/login/google")
 def login_google(request: Request):
+    """
+    Redirect ke halaman login Google via Supabase OAuth.
+    Supabase yang mengurus komunikasi dengan Google.
+    """
     if not supabase:
         return RedirectResponse(url="/login", status_code=302)
 
@@ -92,16 +124,14 @@ def login_google(request: Request):
         str(request.base_url).rstrip("/") + "/auth/callback"
     )
 
-    # Temporary debug — hapus setelah masalah selesai
-    print(f"DEBUG redirect_url: {redirect_url}", flush=True)
-
     response = supabase.auth.sign_in_with_oauth({
         "provider": "google",
         "options": {"redirect_to": redirect_url},
     })
 
-    # Temporary debug
-    print(f"DEBUG oauth url: {response.url}", flush=True)
+    verifier = _take_pkce_verifier()
+    if verifier:
+        request.session[PKCE_SESSION_KEY] = verifier
 
     return RedirectResponse(url=response.url)
 
@@ -119,18 +149,25 @@ def auth_callback(request: Request, code: str = None, error: str = None,
     if not supabase:
         return RedirectResponse(url="/login", status_code=302)
 
+    params = {"auth_code": code}
+    verifier = request.session.pop(PKCE_SESSION_KEY, None)
+    if verifier:
+        params["code_verifier"] = verifier.partition("/")[0]
+
     try:
         # Tukar code dengan session Supabase
-        session_data = supabase.auth.exchange_code_for_session({"auth_code": code})
+        session_data = supabase.auth.exchange_code_for_session(params)
         google_user = session_data.user
     except Exception:
         return RedirectResponse(url="/login?error=oauth_failed", status_code=302)
 
-    email = google_user.email
-    full_name = google_user.user_metadata.get("full_name") or email.split("@")[0]
+    email = (google_user.email or "") if google_user else ""
+    if not email:
+        return RedirectResponse(url="/login?error=oauth_failed", status_code=302)
+    full_name = (google_user.user_metadata or {}).get("full_name") or email.split("@")[0]
 
     # Validasi domain email universitas
-    if ALLOWED_DOMAIN and not email.endswith(ALLOWED_DOMAIN):
+    if not _email_allowed(email):
         return RedirectResponse(url=f"/login?error=domain_not_allowed", status_code=302)
 
     user = _find_or_create_user(db, email, full_name)
@@ -222,7 +259,7 @@ def login_submit(
 ):
     """Proses login username+password (fallback dev lokal)."""
     user = db.query(User).filter(User.username == username).first()
-    if not user or not pwd_context.verify(password, user.password_hash):
+    if not user or not _verify_password(password, user.password_hash):
         return templates.TemplateResponse("auth/login.html", {
             "request": request,
             "session_user": None,

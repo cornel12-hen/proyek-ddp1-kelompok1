@@ -1,13 +1,14 @@
 """
 public_qna.py
 -------------
-Router untuk Forum Publik (Public QnA):
-- GET  /qna                      → Feed semua pertanyaan publik (+ search)
-- GET  /qna/ask                  → Formulir pertanyaan baru
-- POST /qna/ask                  → Simpan pertanyaan baru
-- GET  /qna/{question_id}        → Detail thread (pertanyaan + semua jawaban)
-- POST /qna/{question_id}/reply  → Tambah jawaban ke thread
-- POST /qna/upvote               → Toggle upvote (HTMX endpoint)
+Router untuk Forum Publik (Public QnA). {q} = ID publik 6 karakter (app/urls.py).
+- GET  /qna                       → Feed semua pertanyaan publik (+ search)
+- GET  /qna/ask                   → Formulir pertanyaan baru
+- POST /qna/ask                   → Simpan pertanyaan baru
+- GET  /qna/{q}/{slug}/           → Detail thread (pertanyaan + semua jawaban)
+- GET  /qna/{q}                   → Redirect ke URL kanonik (termasuk URL lama /qna/8)
+- POST /qna/{q}/reply             → Tambah jawaban ke thread
+- POST /qna/upvote/{type}/{id}    → Toggle upvote (HTMX endpoint)
 - GET/POST /qna/report-*         → Formulir & pengiriman laporan (HTMX endpoint)
 """
 
@@ -15,7 +16,6 @@ import html
 import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -25,9 +25,10 @@ from app.models import PublicQuestion, PublicReply, Upvote, Report, TargetType, 
 from app.services.search_engine import search_questions
 from app.services.identity_service import generate_alias
 from app.services.email_service import send_report_email
+from app.templating import templates
+from app.urls import decode_id, decode_id_or_legacy, encode_id, question_url, slugify
 
 router = APIRouter(prefix="/qna", tags=["Public QnA"])
-templates = Jinja2Templates(directory="app/templates")
 
 
 def _get_user(request: Request, db: Session) -> User | None:
@@ -157,11 +158,14 @@ def ask_submit(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
+    if not title.strip() or not body.strip():
+        return RedirectResponse(url="/qna/ask", status_code=302)
+
     question = PublicQuestion(
         author_id=user.id,
-        title=title.strip(),
+        title=title.strip()[:300],
         body=body.strip(),
-        topic_tag=topic_tag.strip() or None,
+        topic_tag=topic_tag.strip()[:100] or None,
         is_anonymous=is_anonymous,
         upvote_count=0,
     )
@@ -169,24 +173,42 @@ def ask_submit(
     db.commit()
     db.refresh(question)
 
-    return RedirectResponse(url=f"/qna/{question.id}", status_code=302)
+    return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
 
 
 # ─────────────────────────────────────────────
 # THREAD DETAIL
 # ─────────────────────────────────────────────
 
-@router.get("/{question_id}", response_class=HTMLResponse)
-def thread_detail(question_id: int, request: Request, db: Session = Depends(get_db)):
+@router.get("/{question_key}", include_in_schema=False)
+def thread_detail_redirect(question_key: str, request: Request, db: Session = Depends(get_db)):
+    """URL tanpa slug atau URL lama (/qna/8) -> URL kanonik /qna/{id}/{slug}/."""
+    if not _get_user(request, db):
+        return RedirectResponse(url="/login", status_code=302)
+    question_id = decode_id_or_legacy(question_key)
+    question = db.get(PublicQuestion, question_id) if question_id else None
+    if not question:
+        return RedirectResponse(url="/qna", status_code=302)
+    return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
+
+
+@router.get("/{question_key}/{slug}/", response_class=HTMLResponse)
+def thread_detail(question_key: str, slug: str, request: Request, db: Session = Depends(get_db)):
     """Tampilkan detail thread: pertanyaan + semua jawaban."""
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    question = db.query(PublicQuestion).filter(PublicQuestion.id == question_id).first()
+    question_id = decode_id(question_key)
+    question = db.get(PublicQuestion, question_id) if question_id else None
     if not question:
         return RedirectResponse(url="/qna", status_code=302)
 
+    # Slug salah/lama (misalnya judul sudah diedit) -> arahkan ke slug terbaru
+    if slug != slugify(question.title):
+        return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
+
+    # Resolve display name untuk pertanyaan
     author = db.query(User).filter(User.id == question.author_id).first()
     q_display = _display_name(author, question.is_anonymous) if author else "Pengguna Tidak Dikenal"
 
@@ -203,7 +225,7 @@ def thread_detail(question_id: int, request: Request, db: Session = Depends(get_
     ).first() is not None
 
     replies_raw = db.query(PublicReply).filter(
-        PublicReply.question_id == question_id
+        PublicReply.question_id == question.id
     ).order_by(PublicReply.upvote_count.desc(), PublicReply.created_at.asc()).all()
 
     reported_reply_ids = {
@@ -250,9 +272,9 @@ def thread_detail(question_id: int, request: Request, db: Session = Depends(get_
 # REPLY
 # ─────────────────────────────────────────────
 
-@router.post("/{question_id}/reply")
+@router.post("/{question_key}/reply")
 def post_reply(
-    question_id: int,
+    question_key: str,
     request: Request,
     body: str = Form(...),
     is_anonymous: bool = Form(False),
@@ -263,31 +285,44 @@ def post_reply(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
 
-    question = db.query(PublicQuestion).filter(PublicQuestion.id == question_id).first()
+    question_id = decode_id(question_key)
+    question = db.get(PublicQuestion, question_id) if question_id else None
     if not question:
         return RedirectResponse(url="/qna", status_code=302)
 
-    reply = PublicReply(
-        question_id=question_id,
-        author_id=user.id,
-        body=body.strip(),
-        is_anonymous=is_anonymous,
-        upvote_count=0,
-    )
-    db.add(reply)
-    db.commit()
+    if body.strip():
+        db.add(PublicReply(
+            question_id=question.id,
+            author_id=user.id,
+            body=body.strip(),
+            is_anonymous=is_anonymous,
+            upvote_count=0,
+        ))
+        db.commit()
 
-    return RedirectResponse(url=f"/qna/{question_id}", status_code=302)
+    return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
 
 
 # ─────────────────────────────────────────────
 # UPVOTE (HTMX)
 # ─────────────────────────────────────────────
 
-@router.post("/upvote/{target_type}/{target_id}", response_class=HTMLResponse)
+UPVOTE_TARGETS = {
+    "question": (TargetType.QUESTION, PublicQuestion),
+    "reply": (TargetType.REPLY, PublicReply),
+}
+
+
+def _upvote_button(kind: str, target_id: int, count: int, voted: bool) -> HTMLResponse:
+    """Render tombol upvote dengan macro yang sama seperti di template."""
+    macro = templates.get_template("public_qna/_upvote.html").module.upvote_button
+    return HTMLResponse(str(macro(kind, target_id, count, voted)))
+
+
+@router.post("/upvote/{target_type}/{target_key}", response_class=HTMLResponse)
 def toggle_upvote(
     target_type: str,
-    target_id: int,
+    target_key: str,
     request: Request,
     db: Session = Depends(get_db),
 ):
@@ -299,13 +334,22 @@ def toggle_upvote(
     if not user:
         return HTMLResponse('<span class="text-red-500 text-xs">Login diperlukan</span>', status_code=401)
 
-    t_type = TargetType.QUESTION if target_type.upper() == "QUESTION" else TargetType.REPLY
+    kind = target_type.lower()
+    if kind not in UPVOTE_TARGETS:
+        return HTMLResponse("", status_code=400)
+    t_type, model = UPVOTE_TARGETS[kind]
 
     existing = db.query(Upvote).filter(
+    target_id = decode_id(target_key)
+    item = db.get(model, target_id) if target_id else None
+    if not item:
+        return HTMLResponse('<span class="text-xs">Tidak ditemukan</span>', status_code=404)
+
+    vote_filter = (
         Upvote.user_id == user.id,
         Upvote.target_type == t_type,
-        Upvote.target_id == target_id,
-    ).first()
+        Upvote.target_id == item.id,
+    )
 
     if existing:
         db.delete(existing)
@@ -342,6 +386,32 @@ def toggle_upvote(
             {icon} {count}
         </button>
     ''')
+      
+    # Hapus/tambah dengan query langsung dan ubah counter secara atomik di
+    # database (count = count + 1), supaya klik ganda yang cepat tidak
+    # menghasilkan 500 karena melanggar unique constraint uq_upvote.
+    removed = db.query(Upvote).filter(*vote_filter).delete(synchronize_session=False)
+    if removed:
+        db.query(model).filter(model.id == item.id, model.upvote_count > 0).update(
+            {model.upvote_count: model.upvote_count - 1}, synchronize_session=False
+        )
+        db.commit()
+        has_upvoted = False
+    else:
+        try:
+            db.add(Upvote(user_id=user.id, target_type=t_type, target_id=item.id))
+            db.flush()
+            db.query(model).filter(model.id == item.id).update(
+                {model.upvote_count: model.upvote_count + 1}, synchronize_session=False
+            )
+            db.commit()
+        except IntegrityError:
+            # Request lain dari user yang sama sudah menambahkan upvote ini
+            db.rollback()
+        has_upvoted = True
+
+    db.refresh(item)
+    return _upvote_button(kind, item.id, item.upvote_count, has_upvoted)
 
 
 # ─────────────────────────────────────────────
@@ -701,42 +771,48 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
 # EDIT & HAPUS TULISAN SENDIRI
 # ─────────────────────────────────────────────
 
-def _own_question(db: Session, user: User, question_id: int):
+def _own_question(db: Session, user: User, question_key: str):
     """Ambil pertanyaan milik user, atau None kalau tidak ada atau bukan miliknya."""
+    question_id = decode_id(question_key)
+    if not question_id:
+        return None
     return db.query(PublicQuestion).filter(
         PublicQuestion.id == question_id,
         PublicQuestion.author_id == user.id,
     ).first()
 
 
-def _own_reply(db: Session, user: User, reply_id: int):
+def _own_reply(db: Session, user: User, reply_key: str):
     """Ambil jawaban milik user, atau None kalau tidak ada atau bukan miliknya."""
+    reply_id = decode_id(reply_key)
+    if not reply_id:
+        return None
     return db.query(PublicReply).filter(
         PublicReply.id == reply_id,
         PublicReply.author_id == user.id,
     ).first()
 
 
-@router.get("/{question_id}/edit", response_class=HTMLResponse)
-def edit_question_page(question_id: int, request: Request, db: Session = Depends(get_db)):
+@router.get("/{question_key}/edit", response_class=HTMLResponse)
+def edit_question_page(question_key: str, request: Request, db: Session = Depends(get_db)):
     """Formulir edit pertanyaan (hanya untuk penulisnya)."""
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    question = _own_question(db, user, question_id)
+    question = _own_question(db, user, question_key)
     if not question:
         return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
     return templates.TemplateResponse("public_qna/edit.html", {
         "request": request, "session_user": user,
         "kind": "question", "item": question,
-        "action": f"/qna/{question.id}/edit",
+        "action": f"/qna/{encode_id(question.id)}/edit",
         "back_url": "/qna/saya/aktivitas?tab=pertanyaan",
     })
 
 
-@router.post("/{question_id}/edit", response_class=HTMLResponse)
+@router.post("/{question_key}/edit", response_class=HTMLResponse)
 def edit_question_submit(
-    question_id: int,
+    question_key: str,
     request: Request,
     title: str = Form(...),
     body: str = Form(...),
@@ -747,7 +823,7 @@ def edit_question_submit(
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    question = _own_question(db, user, question_id)
+    question = _own_question(db, user, question_key)
     if not question:
         return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
 
@@ -756,7 +832,7 @@ def edit_question_submit(
         return templates.TemplateResponse("public_qna/edit.html", {
             "request": request, "session_user": user,
             "kind": "question", "item": question,
-            "action": f"/qna/{question.id}/edit",
+            "action": f"/qna/{encode_id(question.id)}/edit",
             "back_url": "/qna/saya/aktivitas?tab=pertanyaan",
             "draft": {"title": title, "body": body, "topic_tag": topic_tag},
             "error": "Judul dan isi pertanyaan tidak boleh kosong.",
@@ -766,18 +842,18 @@ def edit_question_submit(
     question.body = body
     question.topic_tag = topic_tag[:100] or None
     db.commit()
-    return RedirectResponse(url=f"/qna/{question.id}", status_code=302)
+    return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
 
 
-@router.post("/{question_id}/delete")
-def delete_question(question_id: int, request: Request, db: Session = Depends(get_db)):
+@router.post("/{question_key}/delete")
+def delete_question(question_key: str, request: Request, db: Session = Depends(get_db)):
     """
     Hapus pertanyaan milik sendiri beserta semua jawaban, upvote, dan laporan terkait.
     """
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    question = _own_question(db, user, question_id)
+    question = _own_question(db, user, question_key)
     if not question:
         return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
 
@@ -808,27 +884,27 @@ def delete_question(question_id: int, request: Request, db: Session = Depends(ge
     return RedirectResponse(url="/qna/saya/aktivitas?tab=pertanyaan", status_code=302)
 
 
-@router.get("/reply/{reply_id}/edit", response_class=HTMLResponse)
-def edit_reply_page(reply_id: int, request: Request, db: Session = Depends(get_db)):
+@router.get("/reply/{reply_key}/edit", response_class=HTMLResponse)
+def edit_reply_page(reply_key: str, request: Request, db: Session = Depends(get_db)):
     """Formulir edit jawaban (hanya untuk penulisnya)."""
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    reply = _own_reply(db, user, reply_id)
+    reply = _own_reply(db, user, reply_key)
     if not reply:
         return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
     q_title = db.query(PublicQuestion.title).filter(PublicQuestion.id == reply.question_id).scalar()
     return templates.TemplateResponse("public_qna/edit.html", {
         "request": request, "session_user": user,
         "kind": "reply", "item": reply, "context_title": q_title,
-        "action": f"/qna/reply/{reply.id}/edit",
+        "action": f"/qna/reply/{encode_id(reply.id)}/edit",
         "back_url": "/qna/saya/aktivitas?tab=jawaban",
     })
 
 
-@router.post("/reply/{reply_id}/edit", response_class=HTMLResponse)
+@router.post("/reply/{reply_key}/edit", response_class=HTMLResponse)
 def edit_reply_submit(
-    reply_id: int,
+    reply_key: str,
     request: Request,
     body: str = Form(...),
     db: Session = Depends(get_db),
@@ -837,7 +913,7 @@ def edit_reply_submit(
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    reply = _own_reply(db, user, reply_id)
+    reply = _own_reply(db, user, reply_key)
     if not reply:
         return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
 
@@ -847,7 +923,7 @@ def edit_reply_submit(
         return templates.TemplateResponse("public_qna/edit.html", {
             "request": request, "session_user": user,
             "kind": "reply", "item": reply, "context_title": q_title,
-            "action": f"/qna/reply/{reply.id}/edit",
+            "action": f"/qna/reply/{encode_id(reply.id)}/edit",
             "back_url": "/qna/saya/aktivitas?tab=jawaban",
             "draft": {"body": body},
             "error": "Isi jawaban tidak boleh kosong.",
@@ -855,16 +931,17 @@ def edit_reply_submit(
 
     reply.body = body
     db.commit()
-    return RedirectResponse(url=f"/qna/{reply.question_id}", status_code=302)
+    question = db.get(PublicQuestion, reply.question_id)
+    return RedirectResponse(url=question_url(question.id, question.title), status_code=302)
 
 
-@router.post("/reply/{reply_id}/delete")
-def delete_reply(reply_id: int, request: Request, db: Session = Depends(get_db)):
-    """Hapus jawaban milik sendiri beserta upvote dan laporan terkait."""
+@router.post("/reply/{reply_key}/delete")
+def delete_reply(reply_key: str, request: Request, db: Session = Depends(get_db)):
+    """Hapus jawaban milik sendiri beserta upvote-nya."""
     user = _get_user(request, db)
     if not user:
         return RedirectResponse(url="/login", status_code=302)
-    reply = _own_reply(db, user, reply_id)
+    reply = _own_reply(db, user, reply_key)
     if not reply:
         return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
 

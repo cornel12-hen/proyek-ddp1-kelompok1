@@ -11,9 +11,17 @@ DATABASE_URL = os.getenv(
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+if DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    # Supabase/pooler bisa menutup koneksi yang lama menganggur. Tanpa
+    # pool_pre_ping, request pertama setelah idle memakai koneksi yang sudah
+    # mati dan gagal dengan 500 ("server closed the connection unexpectedly").
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,   # cek koneksi sebelum dipakai, ganti jika mati
+        pool_recycle=300,     # buang koneksi yang berumur > 5 menit
+    )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
