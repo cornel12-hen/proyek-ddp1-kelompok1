@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ 'pertanyaan' if kind == 'question' else 'jawaban' }} — CLS{% endblock %}
+{% block content %}
+{% set is_question = (kind == 'question') %}
+{% set d = draft or {} %}
+<div style="max-width:720px; margin:0 auto; padding:40px 16px;">
+
+    <div style="margin-bottom:24px;">
+        <h1 style="font-size:28px; font-weight:700; margin:0 0 6px;">
+            Edit {{ 'pertanyaan' if is_question else 'jawaban' }}
+        </h1>
+        {% if context_title %}
+        <p style="font-size:14px; color:var(--color-secondary); margin:0;">
+            Menjawab: <strong style="color:var(--color-ink);">{{ context_title|truncate(100) }}</strong>
+        </p>
+        {% endif %}
+    </div>
+
+    <div class="card" style="padding:24px;">
+
+        {% if error %}
+        <div role="alert" style="background:#FEF2F2; color:var(--color-red); border:1px solid #FECACA; border-radius:var(--radius-md);
+                                 padding:10px 14px; font-size:13px; margin-bottom:16px;">{{ error }}</div>
+        {% endif %}
+
+        <form method="post" action="{{ action }}">
+
+            {% if is_question %}
+            <div style="margin-bottom:16px;">
+                <label for="title" style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul</label>
+                <div class="input-field">
+                    <input type="text" id="title" name="title" maxlength="300" required
+                           value="{{ d.get('title', item.title) }}" />
+                </div>
+            </div>
+            {% endif %}
+
+            <div style="margin-bottom:16px;">
+                <label for="body" style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">
+                    {{ 'Isi pertanyaan' if is_question else 'Isi jawaban' }}
+                </label>
+                <div class="input-field" style="align-items:flex-start;">
+                    <textarea id="body" name="body" rows="8" required
+                              style="width:100%; resize:vertical; min-height:140px; line-height:1.55;">{{ d.get('body', item.body) }}</textarea>
+                </div>
+            </div>
+
+            {% if is_question %}
+            <div style="margin-bottom:16px;">
+                <label for="topic_tag" style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Tag topik (opsional)</label>
+                <div class="input-field">
+                    <input type="text" id="topic_tag" name="topic_tag" maxlength="100"
+                           value="{{ d.get('topic_tag', item.topic_tag or '') }}" />
+                </div>
+            </div>
+            {% endif %}
+
+            <p style="font-size:12px; color:var(--color-secondary); margin:0 0 20px;">
+                Status anonim tidak bisa diubah setelah dikirim.
+                Tulisan ini saat ini {{ 'tampil sebagai anonim' if item.is_anonymous else 'tampil dengan namamu' }}.
+            </p>
+
+            <div style="display:flex; gap:10px;">
+                <button type="submit" class="btn btn-primary btn-md">Simpan perubahan</button>
+                <a href="{{ back_url }}" class="btn btn-ghost btn-md">Batal</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

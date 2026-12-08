@@ -388,3 +388,177 @@ def my_activity(request: Request, tab: str = "pertanyaan", db: Session = Depends
         "questions": questions,
         "replies": replies,
     })
+
+
+
+# ─────────────────────────────────────────────
+# EDIT & HAPUS TULISAN SENDIRI
+# ─────────────────────────────────────────────
+
+def _own_question(db: Session, user: User, question_id: int):
+    """Ambil pertanyaan milik user, atau None kalau tidak ada atau bukan miliknya."""
+    return db.query(PublicQuestion).filter(
+        PublicQuestion.id == question_id,
+        PublicQuestion.author_id == user.id,
+    ).first()
+
+
+def _own_reply(db: Session, user: User, reply_id: int):
+    """Ambil jawaban milik user, atau None kalau tidak ada atau bukan miliknya."""
+    return db.query(PublicReply).filter(
+        PublicReply.id == reply_id,
+        PublicReply.author_id == user.id,
+    ).first()
+
+
+@router.get("/{question_id}/edit", response_class=HTMLResponse)
+def edit_question_page(question_id: int, request: Request, db: Session = Depends(get_db)):
+    """Formulir edit pertanyaan (hanya untuk penulisnya)."""
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    question = _own_question(db, user, question_id)
+    if not question:
+        return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
+    return templates.TemplateResponse("public_qna/edit.html", {
+        "request": request, "session_user": user,
+        "kind": "question", "item": question,
+        "action": f"/qna/{question.id}/edit",
+        "back_url": "/qna/saya/aktivitas?tab=pertanyaan",
+    })
+
+
+@router.post("/{question_id}/edit", response_class=HTMLResponse)
+def edit_question_submit(
+    question_id: int,
+    request: Request,
+    title: str = Form(...),
+    body: str = Form(...),
+    topic_tag: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    """Simpan hasil edit pertanyaan. Status anonim tidak diubah."""
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    question = _own_question(db, user, question_id)
+    if not question:
+        return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
+
+    title, body, topic_tag = title.strip(), body.strip(), topic_tag.strip()
+    if not title or not body:
+        return templates.TemplateResponse("public_qna/edit.html", {
+            "request": request, "session_user": user,
+            "kind": "question", "item": question,
+            "action": f"/qna/{question.id}/edit",
+            "back_url": "/qna/saya/aktivitas?tab=pertanyaan",
+            "draft": {"title": title, "body": body, "topic_tag": topic_tag},
+            "error": "Judul dan isi pertanyaan tidak boleh kosong.",
+        }, status_code=400)
+
+    question.title = title[:300]
+    question.body = body
+    question.topic_tag = topic_tag[:100] or None
+    db.commit()
+    return RedirectResponse(url=f"/qna/{question.id}", status_code=302)
+
+
+@router.post("/{question_id}/delete")
+def delete_question(question_id: int, request: Request, db: Session = Depends(get_db)):
+    """
+    Hapus pertanyaan milik sendiri beserta semua jawaban dan upvote-nya.
+    Urutan penghapusan penting: data yang menempel dihapus lebih dulu.
+    """
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    question = _own_question(db, user, question_id)
+    if not question:
+        return RedirectResponse(url="/qna/saya/aktivitas", status_code=302)
+
+    reply_ids = [rid for (rid,) in db.query(PublicReply.id).filter(
+        PublicReply.question_id == question.id).all()]
+    if reply_ids:
+        db.query(Upvote).filter(
+            Upvote.target_type == TargetType.REPLY,
+            Upvote.target_id.in_(reply_ids),
+        ).delete(synchronize_session=False)
+        db.query(PublicReply).filter(
+            PublicReply.question_id == question.id,
+        ).delete(synchronize_session=False)
+    db.query(Upvote).filter(
+        Upvote.target_type == TargetType.QUESTION,
+        Upvote.target_id == question.id,
+    ).delete(synchronize_session=False)
+    db.delete(question)
+    db.commit()
+    return RedirectResponse(url="/qna/saya/aktivitas?tab=pertanyaan", status_code=302)
+
+
+@router.get("/reply/{reply_id}/edit", response_class=HTMLResponse)
+def edit_reply_page(reply_id: int, request: Request, db: Session = Depends(get_db)):
+    """Formulir edit jawaban (hanya untuk penulisnya)."""
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    reply = _own_reply(db, user, reply_id)
+    if not reply:
+        return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
+    q_title = db.query(PublicQuestion.title).filter(PublicQuestion.id == reply.question_id).scalar()
+    return templates.TemplateResponse("public_qna/edit.html", {
+        "request": request, "session_user": user,
+        "kind": "reply", "item": reply, "context_title": q_title,
+        "action": f"/qna/reply/{reply.id}/edit",
+        "back_url": "/qna/saya/aktivitas?tab=jawaban",
+    })
+
+
+@router.post("/reply/{reply_id}/edit", response_class=HTMLResponse)
+def edit_reply_submit(
+    reply_id: int,
+    request: Request,
+    body: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    """Simpan hasil edit jawaban. Status anonim tidak diubah."""
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    reply = _own_reply(db, user, reply_id)
+    if not reply:
+        return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
+
+    body = body.strip()
+    if not body:
+        q_title = db.query(PublicQuestion.title).filter(PublicQuestion.id == reply.question_id).scalar()
+        return templates.TemplateResponse("public_qna/edit.html", {
+            "request": request, "session_user": user,
+            "kind": "reply", "item": reply, "context_title": q_title,
+            "action": f"/qna/reply/{reply.id}/edit",
+            "back_url": "/qna/saya/aktivitas?tab=jawaban",
+            "draft": {"body": body},
+            "error": "Isi jawaban tidak boleh kosong.",
+        }, status_code=400)
+
+    reply.body = body
+    db.commit()
+    return RedirectResponse(url=f"/qna/{reply.question_id}", status_code=302)
+
+
+@router.post("/reply/{reply_id}/delete")
+def delete_reply(reply_id: int, request: Request, db: Session = Depends(get_db)):
+    """Hapus jawaban milik sendiri beserta upvote-nya."""
+    user = _get_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    reply = _own_reply(db, user, reply_id)
+    if not reply:
+        return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
+
+    db.query(Upvote).filter(
+        Upvote.target_type == TargetType.REPLY,
+        Upvote.target_id == reply.id,
+    ).delete(synchronize_session=False)
+    db.delete(reply)
+    db.commit()
+    return RedirectResponse(url="/qna/saya/aktivitas?tab=jawaban", status_code=302)
