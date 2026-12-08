@@ -3,14 +3,14 @@
 
 {% block content %}
 <div style="max-width:720px; margin:32px auto; padding:0 24px;">
-    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Batal & Kembali</a>
+    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Batal & Kembali</a>
 
     <div class="card" style="padding:24px; margin-top:12px; margin-bottom:20px;">
         <h1 style="font-size:22px; font-weight:700; margin:0 0 6px;">{{ quiz.title }}</h1>
         <p style="font-size:14px; color:var(--color-secondary); margin:0;">{{ quiz.description or 'Jawab seluruh pertanyaan berikut dengan teliti.' }}</p>
     </div>
 
-    <form method="post" action="/spaces/{{ space.id }}/quizzes/{{ quiz.id }}/submit" style="display:flex; flex-direction:column; gap:16px;">
+    <form method="post" action="/spaces/{{ pid(space.id) }}/quizzes/{{ pid(quiz.id) }}/submit" style="display:flex; flex-direction:column; gap:16px;">
         {% for q in questions %}
         {% set q_idx = loop.index0 %}
         <div class="card" style="padding:20px;">

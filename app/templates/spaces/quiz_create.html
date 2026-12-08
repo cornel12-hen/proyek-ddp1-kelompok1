@@ -3,7 +3,7 @@
 
 {% block content %}
 <div style="max-width:680px; margin:32px auto; padding:0 24px;">
-    <a href="/spaces/{{ space.id }}?tab=checkpoint" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
+    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
     <div class="card" style="padding:28px; margin-top:12px;">
         <h1 style="font-size:20px; font-weight:700; margin:0 0 16px;">Buat Quiz Checkpoint</h1>
 
@@ -11,18 +11,18 @@
         <div style="background:#FEF2F2; color:var(--color-red); padding:10px 14px; border-radius:var(--radius-md); font-size:13px; margin-bottom:16px;">{{ error }}</div>
         {% endif %}
 
-        <form method="post" action="/spaces/{{ space.id }}/quizzes/create" style="display:flex; flex-direction:column; gap:16px;">
+        <form method="post" action="/spaces/{{ pid(space.id) }}/quizzes/create" style="display:flex; flex-direction:column; gap:16px;">
             <div>
                 <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Quiz *</label>
                 <div class="input-field">
-                    <input type="text" name="title" placeholder="Contoh: Checkpoint Pekan 4 - Fungsi & Rekursi" required />
+                    <input type="text" name="title" maxlength="200" placeholder="Contoh: Checkpoint Pekan 4 - Fungsi & Rekursi" value="{{ form.title or '' }}" required />
                 </div>
             </div>
 
             <div>
                 <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Deskripsi</label>
                 <div class="input-field">
-                    <input type="text" name="description" placeholder="Instruksi singkat pengerjaan..." />
+                    <input type="text" name="description" placeholder="Instruksi singkat pengerjaan..." value="{{ form.description or '' }}" />
                 </div>
             </div>
 
@@ -31,7 +31,7 @@
                 <div class="input-field">
                     <select name="quiz_type">
                         <option value="NATIVE">NATIVE (Kerjakan langsung di web dengan soal JSON)</option>
-                        <option value="EXTERNAL">EXTERNAL (Tautan ke Google Form / Quizizz)</option>
+                        <option value="EXTERNAL" {% if form.quiz_type == 'EXTERNAL' %}selected{% endif %}>EXTERNAL (Tautan ke Google Form / Quizizz)</option>
                     </select>
                 </div>
             </div>
@@ -39,7 +39,7 @@
             <div>
                 <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Link Eksternal (Jika pilih EXTERNAL)</label>
                 <div class="input-field">
-                    <input type="url" name="external_url" placeholder="https://forms.gle/..." />
+                    <input type="url" name="external_url" placeholder="https://forms.gle/..." value="{{ form.external_url or '' }}" />
                 </div>
             </div>
 

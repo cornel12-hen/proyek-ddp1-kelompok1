@@ -3,11 +3,11 @@
 
 {% block content %}
 <div style="max-width:600px; margin:32px auto; padding:0 24px;">
-    <a href="/spaces/{{ space.id }}?tab=discussion" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Diskusi</a>
+    <a href="{{ space_url(space.id, space.title, 'discussion') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Diskusi</a>
     <div class="card" style="padding:28px; margin-top:12px;">
         <h1 style="font-size:20px; font-weight:700; margin:0 0 18px;">Buat Topik Diskusi Baru</h1>
 
-        <form method="post" action="/spaces/{{ space.id }}/threads/new" style="display:flex; flex-direction:column; gap:16px;">
+        <form method="post" action="/spaces/{{ pid(space.id) }}/threads/new" style="display:flex; flex-direction:column; gap:16px;">
             <div>
                 <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Diskusi *</label>
                 <div class="input-field">
