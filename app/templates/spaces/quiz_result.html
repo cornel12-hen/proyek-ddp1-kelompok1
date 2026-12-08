@@ -2,14 +2,18 @@
 {% block title %}Hasil Quiz — {{ quiz.title }}{% endblock %}
 
 {% block content %}
-<div style="max-width:720px; margin:32px auto; padding:0 24px;">
-    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
+<div class="page-wrap-narrow">
+    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" class="back-link">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        Kembali ke Checkpoint
+    </a>
 
-    <div class="card" style="padding:28px; margin-top:12px; margin-bottom:20px; text-align:center;">
+    <div class="card" style="padding:28px; margin-bottom:24px; text-align:center;">
         <span class="tag tag-green" style="margin-bottom:10px;">Quiz Selesai</span>
-        <h1 style="font-size:22px; font-weight:700; margin:0 0 8px;">{{ quiz.title }}</h1>
+        <h1 class="page-title" style="font-size:22px; margin-bottom:6px;">{{ quiz.title }}</h1>
         <div style="font-size:36px; font-weight:700; color:var(--color-orange); margin:12px 0;">
-            {{ submission.total_score }} <span style="font-size:16px; color:var(--color-secondary); font-weight:500;">/ {{ max_score }} Poin</span>
+            {{ format_score(submission.total_score) }}
+            <span style="font-size:16px; color:var(--color-secondary); font-weight:500;">/ {{ format_score(max_score) }} Poin</span>
         </div>
         <p style="font-size:12px; color:var(--color-secondary); margin:0;">Dikumpulkan pada {{ submission.submitted_at.strftime('%d %b %Y, %H:%M') }}</p>
     </div>
@@ -17,18 +21,34 @@
     <div style="display:flex; flex-direction:column; gap:12px;">
         {% for q in questions %}
         {% set q_idx = loop.index0|string %}
-        <div class="card" style="padding:18px 20px;">
-            <p style="font-size:14px; font-weight:700; margin:0 0 10px;">{{ loop.index }}. {{ q.question }}</p>
+        {% set ans_val = user_answers.get(q_idx) %}
+        <div class="card" style="padding:20px;">
+            <p style="font-size:15px; font-weight:700; margin:0 0 12px;">{{ loop.index }}. {{ q.question }}</p>
             {% if q.classified_type == 'ESSAY' %}
-            <p style="font-size:13px; color:var(--color-secondary); margin:0;">Jawabanmu: <strong>{{ user_answers.get(q_idx) or '-' }}</strong></p>
+            <div style="background:var(--color-soft); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:12px 14px;">
+                <p style="font-size:12px; font-weight:600; color:var(--color-secondary); margin:0 0 4px;">Jawabanmu</p>
+                <p style="font-size:14px; margin:0; white-space:pre-line;">{{ ans_val or '-' }}</p>
+            </div>
             {% else %}
-            <ul style="margin:0; padding-left:18px; font-size:13px;">
+            <div style="display:flex; flex-direction:column; gap:8px;">
                 {% for ans in q.answers %}
-                <li style="margin-bottom:4px; {% if ans.mark > 0 %}color:var(--color-success); font-weight:600;{% endif %}">
-                    {{ ans.text }} {% if ans.mark > 0 %}(+{{ ans.mark }} poin){% endif %}
-                </li>
+                {% set is_selected = (ans_val is iterable and ans_val is not string and loop.index0 in ans_val) or (ans_val is number and loop.index0 == ans_val) %}
+                {% set is_correct = ans.mark > 0 %}
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-radius:var(--radius-md); border:1px solid {% if is_correct %}var(--color-success){% elif is_selected %}var(--color-red){% else %}var(--color-border){% endif %}; background:{% if is_correct %}var(--color-success-soft){% elif is_selected %}var(--alert-error-bg){% else %}transparent{% endif %}; font-size:13px;">
+                    <span style="{% if is_correct %}color:var(--color-success); font-weight:600;{% elif is_selected %}color:var(--color-red); font-weight:600;{% endif %}">
+                        {{ ans.text }}
+                    </span>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                        {% if is_selected %}
+                        <span class="tag {% if is_correct %}tag-green{% else %}tag-danger{% endif %}">Pilihanmu</span>
+                        {% endif %}
+                        {% if is_correct %}
+                        <span class="tag tag-green">+{{ format_score(ans.mark) }} poin</span>
+                        {% endif %}
+                    </div>
+                </div>
                 {% endfor %}
-            </ul>
+            </div>
             {% endif %}
         </div>
         {% endfor %}

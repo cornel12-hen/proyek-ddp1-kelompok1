@@ -206,6 +206,8 @@ def parse_quiz_json(json_str: str) -> list:
         for j, a in enumerate(answers):
             if not isinstance(a, dict):
                 raise ValueError(f"Jawaban #{j + 1} pada soal #{i + 1} harus berupa object.")
+            if not str(a.get("text", "")).strip():
+                raise ValueError(f"Jawaban #{j + 1} pada soal #{i + 1} wajib memiliki field 'text'.")
             mark = a.get("mark", 0)
             if isinstance(mark, bool) or not isinstance(mark, (int, float)):
                 raise ValueError(f"Field 'mark' pada soal #{i + 1} jawaban #{j + 1} harus berupa angka.")
@@ -597,7 +599,18 @@ def new_thread_submit(
         return _redirect("/spaces")
 
     if not title.strip() or not body.strip():
-        return _redirect(f"/spaces/{space_key}/threads/new")
+        return templates.TemplateResponse(
+            "spaces/thread_new.html",
+            {
+                "request": request,
+                "session_user": user,
+                "space": space,
+                "is_admin": space.admin_id == user.id,
+                "error": "Judul dan isi diskusi wajib diisi.",
+                "draft": {"title": title, "body": body, "is_anonymous": is_anonymous},
+            },
+            status_code=400,
+        )
 
     thread = SpaceThread(
         space_id=space.id,
@@ -793,6 +806,8 @@ def create_quiz_submit(
     parsed_json_str = None
     clean_external_url = None
     if q_type_enum == QuizType.NATIVE:
+        if not questions_json.strip():
+            return _quiz_form(request, user, space, "Daftar soal JSON wajib diisi untuk quiz NATIVE.", form, 400)
         try:
             parsed_json_str = json.dumps(parse_quiz_json(questions_json))
         except Exception as exc:

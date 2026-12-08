@@ -2,15 +2,14 @@
 {% from "public_qna/_upvote.html" import upvote_button %}
 {% block title %}{{ question.title }} — CLS{% endblock %}
 {% block content %}
-<div style="max-width:720px; margin:0 auto; padding:40px 16px;">
-    <a href="/qna" style="display:inline-flex; align-items:center; gap:6px; font-size:14px; color:var(--color-secondary); text-decoration:none; margin-bottom:20px;"
-        onmouseover="this.style.color='var(--color-orange)'" onmouseout="this.style.color='var(--color-secondary)'">
+<div class="page-wrap-narrow">
+    <a href="/qna" class="back-link">
         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
-        Kembali ke Forum
+        Kembali ke Forum Publik
     </a>
 
     <!-- Question Card -->
-    <div class="card" style="padding:24px; margin-bottom:20px; display:flex; gap:16px;">
+    <div class="card" style="padding:24px; margin-bottom:24px; display:flex; gap:16px;">
         <!-- Upvote -->
         <div style="display:flex; flex-direction:column; align-items:center;">
             {{ upvote_button('question', question.id, question.upvote_count, q_upvoted) }}
@@ -18,34 +17,40 @@
 
         <!-- Content -->
         <div style="flex:1; min-width:0;">
-            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px;">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:10px;">
                 <div>
                     {% if question.topic_tag %}
-                    <span class="tag tag-subject" style="display:inline-block;">{{ question.topic_tag }}</span>
+                    <span class="tag tag-subject">{{ question.topic_tag }}</span>
                     {% endif %}
                 </div>
 
-                <!-- Report Pertanyaan (HTMX) -->
-                <div id="report-box-question-{{ pid(question.id) }}" style="flex-shrink:0;">
-                    {% if q_reported %}
-                    <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
-                        <svg width="13" height="13" fill="var(--color-secondary)" viewBox="0 0 24 24">
-                            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
-                        </svg>
-                        Dilaporkan
-                    </span>
-                    {% elif not q_is_owner %}
-                    <button type="button"
-                        hx-get="/qna/report-form/question/{{ pid(question.id) }}"
-                        hx-target="#report-box-question-{{ pid(question.id) }}"
-                        hx-swap="innerHTML"
-                        title="Laporkan pertanyaan ini"
-                        style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
-                        onmouseover="this.style.color='#dc2626'" onmouseout="this.style.color='var(--color-secondary)'">
-                        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
-                        </svg>
-                    </button>
+                <!-- Report / Edit Pertanyaan -->
+                <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    {% if q_is_owner %}
+                    <a href="/qna/{{ pid(question.id) }}/edit" class="btn btn-ghost btn-sm" style="font-size:12px; padding:4px 10px;">Edit</a>
+                    {% else %}
+                    <div id="report-box-question-{{ pid(question.id) }}">
+                        {% if q_reported %}
+                        <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
+                            <svg width="13" height="13" fill="var(--color-secondary)" viewBox="0 0 24 24">
+                                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+                            </svg>
+                            Dilaporkan
+                        </span>
+                        {% else %}
+                        <button type="button"
+                            hx-get="/qna/report-form/question/{{ pid(question.id) }}"
+                            hx-target="#report-box-question-{{ pid(question.id) }}"
+                            hx-swap="innerHTML"
+                            title="Laporkan pertanyaan ini"
+                            style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
+                            onmouseover="this.style.color='var(--color-red)'" onmouseout="this.style.color='var(--color-secondary)'">
+                            <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+                            </svg>
+                        </button>
+                        {% endif %}
+                    </div>
                     {% endif %}
                 </div>
             </div>
@@ -53,7 +58,7 @@
             <h1 style="font-size:22px; font-weight:700; margin:0 0 12px; line-height:1.3;">{{ question.title }}</h1>
             <p style="font-size:15px; color:var(--color-ink); line-height:1.6; white-space:pre-wrap; margin:0 0 16px;">{{ question.body }}</p>
             <div class="divider" style="margin-bottom:12px;"></div>
-            <div style="display:flex; align-items:center; gap:14px; font-size:12px; color:var(--color-secondary);">
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:14px; font-size:12px; color:var(--color-secondary);">
                 <span>Ditanya oleh <strong style="color:var(--color-ink);">{{ q_display }}</strong></span>
                 <span>{{ question.created_at.strftime('%d %b %Y, %H:%M') }}</span>
             </div>
@@ -67,7 +72,7 @@
     </div>
 
     {% if replies %}
-    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:28px;">
+    <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:28px;">
         {% for rep in replies %}
         <div class="card" style="padding:20px; display:flex; gap:14px;">
             <div style="display:flex; flex-direction:column; align-items:center;">
@@ -82,27 +87,32 @@
                         &middot; {{ rep.created_at.strftime('%d %b %Y, %H:%M') }}
                     </div>
 
-                    <!-- Report Jawaban / Comment (HTMX) -->
-                    <div id="report-box-reply-{{ pid(rep.id) }}" style="flex-shrink:0;">
-                        {% if rep.has_reported %}
-                        <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
-                            <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
-                                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
-                            </svg>
-                            Dilaporkan
-                        </span>
-                        {% elif not rep.is_owner %}
-                        <button type="button"
-                            hx-get="/qna/report-form/reply/{{ pid(rep.id) }}"
-                            hx-target="#report-box-reply-{{ pid(rep.id) }}"
-                            hx-swap="innerHTML"
-                            title="Laporkan jawaban ini"
-                            style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
-                            onmouseover="this.style.color='#dc2626'" onmouseout="this.style.color='var(--color-secondary)'">
-                            <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
-                            </svg>
-                        </button>
+                    <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                        {% if rep.is_owner %}
+                        <a href="/qna/reply/{{ pid(rep.id) }}/edit" class="btn btn-ghost btn-sm" style="font-size:12px; padding:4px 10px;">Edit</a>
+                        {% else %}
+                        <div id="report-box-reply-{{ pid(rep.id) }}">
+                            {% if rep.has_reported %}
+                            <span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-secondary);">
+                                <svg width="12" height="12" fill="var(--color-secondary)" viewBox="0 0 24 24">
+                                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+                                </svg>
+                                Dilaporkan
+                            </span>
+                            {% else %}
+                            <button type="button"
+                                hx-get="/qna/report-form/reply/{{ pid(rep.id) }}"
+                                hx-target="#report-box-reply-{{ pid(rep.id) }}"
+                                hx-swap="innerHTML"
+                                title="Laporkan jawaban ini"
+                                style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--color-secondary); display:inline-flex; align-items:center; border-radius:4px;"
+                                onmouseover="this.style.color='var(--color-red)'" onmouseout="this.style.color='var(--color-secondary)'">
+                                <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
+                                </svg>
+                            </button>
+                            {% endif %}
+                        </div>
                         {% endif %}
                     </div>
                 </div>
@@ -111,18 +121,18 @@
         {% endfor %}
     </div>
     {% else %}
-    <div style="text-align:center; padding:40px; background:var(--color-soft); border-radius:var(--radius-xl); margin-bottom:28px;">
-        <p style="font-size:14px; color:var(--color-secondary); margin:0;">Belum ada jawaban. Jadilah yang pertama menjawab! <span style="display:inline-flex;align-items:center;vertical-align:middle;"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 11.5V8a2 2 0 00-4 0v5m-4-7v3M8 12V5a2 2 0 014 0v7m-8 1a4 4 0 008 0"/></svg></span></p>
+    <div class="empty-state" style="padding:36px 20px; margin-bottom:28px;">
+        <p class="empty-state-desc">Belum ada jawaban. Jadilah yang pertama menjawab pertanyaan ini!</p>
     </div>
     {% endif %}
 
     <!-- Reply form -->
     <div class="card" style="padding:24px;">
-        <h3 style="font-size:16px; font-weight:700; margin:0 0 16px;">Tulis Jawaban</h3>
+        <h3 style="font-size:16px; font-weight:700; margin:0 0 14px;">Tulis Jawaban</h3>
         <form method="post" action="/qna/{{ pid(question.id) }}/reply" style="display:flex; flex-direction:column; gap:14px;">
             <div class="input-field" style="align-items:flex-start;">
                 <textarea name="body" required rows="5" placeholder="Bagikan pengetahuan atau pengalamanmu…"
-                    style="resize:none; min-height:120px;"></textarea>
+                    style="resize:vertical; min-height:110px;"></textarea>
             </div>
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
                 <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">

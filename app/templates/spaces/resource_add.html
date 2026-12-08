@@ -2,46 +2,53 @@
 {% block title %}Tambah Materi — {{ space.title }}{% endblock %}
 
 {% block content %}
-<div style="max-width:580px; margin:32px auto; padding:0 24px;">
-    <a href="{{ space_url(space.id, space.title, 'resource') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke {{ space.title }}</a>
-    <div class="card" style="padding:28px; margin-top:12px;">
-        <h1 style="font-size:20px; font-weight:700; margin:0 0 18px;">Tambah Materi / Resource</h1>
+<div class="page-wrap-form">
+    <a href="{{ space_url(space.id, space.title, 'resource') }}" class="back-link">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        Kembali ke {{ space.title }}
+    </a>
+    <div class="card" style="padding:32px;">
+        <h1 class="page-title" style="font-size:22px; margin-bottom:4px;">Tambah Materi / Resource</h1>
+        <p class="page-subtitle" style="margin-top:0; margin-bottom:22px;">Bagikan catatan ringkas, file slide/dokumen, atau tautan belajar.</p>
 
         {% if error %}
-        <div style="background:#FEF2F2; color:var(--color-red); padding:10px 14px; border-radius:var(--radius-md); font-size:13px; margin-bottom:16px;">{{ error }}</div>
+        <div class="alert-error" role="alert">{{ error }}</div>
         {% endif %}
 
         <form method="post" action="/spaces/{{ pid(space.id) }}/resources/add" enctype="multipart/form-data" style="display:flex; flex-direction:column; gap:16px;">
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Materi *</label>
+                <label class="form-label" for="title">Judul Materi <span style="color:var(--color-red);">*</span></label>
                 <div class="input-field">
-                    <input type="text" name="title" maxlength="200" placeholder="Contoh: Slide Rekursi & List" value="{{ form.title or '' }}" required />
+                    <input type="text" id="title" name="title" maxlength="200" placeholder="Contoh: Slide Rekursi & List" value="{{ form.title or '' }}" required />
                 </div>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Catatan / Ringkasan</label>
-                <div class="input-field">
-                    <textarea name="content_md" rows="4" placeholder="Tulis ringkasan materi atau instruksi belajar...">{{ form.content_md or '' }}</textarea>
+                <label class="form-label" for="content_md">Catatan / Ringkasan</label>
+                <div class="input-field" style="align-items:flex-start;">
+                    <textarea id="content_md" name="content_md" rows="4" placeholder="Tulis ringkasan materi atau instruksi belajar..." style="resize:vertical;">{{ form.content_md or '' }}</textarea>
                 </div>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Upload File (maks. {{ max_upload_mb }} MB)</label>
+                <label class="form-label" for="file">Upload File (maks. {{ max_upload_mb }} MB)</label>
                 <div class="input-field">
-                    <input type="file" name="file" />
+                    <input type="file" id="file" name="file" />
                 </div>
-                <p style="font-size:12px; color:var(--color-secondary); margin:6px 0 0;">Tipe yang diizinkan: {{ allowed_extensions }}</p>
+                <p class="form-hint">Tipe yang diizinkan: {{ allowed_extensions }}</p>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Atau Tautan Eksternal (Opsional)</label>
+                <label class="form-label" for="external_link">Atau Tautan Eksternal (Opsional)</label>
                 <div class="input-field">
-                    <input type="url" name="external_link" placeholder="https://..." value="{{ form.external_link or '' }}" />
+                    <input type="url" id="external_link" name="external_link" placeholder="https://..." value="{{ form.external_link or '' }}" />
                 </div>
             </div>
 
-            <button type="submit" class="btn btn-primary btn-md" style="justify-content:center;">Simpan Materi</button>
+            <div style="display:flex; gap:10px; margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-md" style="flex:1;">Simpan Materi</button>
+                <a href="{{ space_url(space.id, space.title, 'resource') }}" class="btn btn-outline btn-md">Batal</a>
+            </div>
         </form>
     </div>
 </div>

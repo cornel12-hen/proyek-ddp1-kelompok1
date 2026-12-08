@@ -1,75 +1,63 @@
 {% extends "base.html" %}
 
-{% block title %}Daftar - Collaborative Learning Space{% endblock %}
-
-{% block head %}
-<style>
-    .auth-wrap  { max-width: 460px; margin: 40px auto; padding: 0 16px; }
-    .auth-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-    .auth-error { background: #FEF2F2; color: var(--color-red); border: 1px solid #FECACA;
-                  border-radius: var(--radius-md); padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
-    .auth-error ul { margin: 0; padding-left: 18px; }
-</style>
-{% endblock %}
+{% block title %}Daftar — Collaborative Learning Space{% endblock %}
 
 {% block content %}
 {% set f = form or {} %}
-<div class="auth-wrap">
+<div class="page-wrap-auth" style="max-width:460px;">
     <div class="card" style="padding:32px;">
-        <h1 style="font-size:24px; font-weight:700; margin:0 0 4px;">Buat akun CLS</h1>
-        <p style="font-size:14px; color:var(--color-secondary); margin:0 0 24px;">
+        <h1 class="page-title" style="margin-bottom:4px;">Buat akun CLS</h1>
+        <p class="page-subtitle" style="margin-top:0; margin-bottom:24px;">
             Nama aliasmu dibuat otomatis, jadi kamu bisa bertanya tanpa malu.
         </p>
 
         {% if errors %}
-        <div class="auth-error" role="alert">
+        <div class="alert-error" role="alert">
             <ul>
                 {% for e in errors %}<li>{{ e }}</li>{% endfor %}
             </ul>
         </div>
         {% endif %}
 
-        <form method="post" action="/register">
-            <div style="margin-bottom:16px;">
-                <label class="auth-label" for="full_name">Nama lengkap</label>
+        <form method="post" action="/register" style="display:flex; flex-direction:column; gap:16px;">
+            <div>
+                <label class="form-label" for="full_name">Nama lengkap</label>
                 <div class="input-field">
                     <input type="text" id="full_name" name="full_name" value="{{ f.full_name or '' }}"
                            autocomplete="name" required autofocus />
                 </div>
             </div>
-            <div style="margin-bottom:16px;">
-                <label class="auth-label" for="username">Username</label>
+            <div>
+                <label class="form-label" for="username">Username</label>
                 <div class="input-field">
                     <input type="text" id="username" name="username" value="{{ f.username or '' }}"
                            pattern="[a-zA-Z0-9_]{3,50}" autocomplete="username" required />
                 </div>
-                <p style="font-size:12px; color:var(--color-secondary); margin:4px 0 0;">
-                    Huruf, angka, dan underscore. Panjang 3 sampai 50 karakter.
-                </p>
+                <p class="form-hint">Huruf, angka, dan underscore. Panjang 3 sampai 50 karakter.</p>
             </div>
-            <div style="margin-bottom:16px;">
-                <label class="auth-label" for="email">Email</label>
+            <div>
+                <label class="form-label" for="email">Email</label>
                 <div class="input-field">
                     <input type="email" id="email" name="email" value="{{ f.email or '' }}"
                            autocomplete="email" required />
                 </div>
             </div>
-            <div style="margin-bottom:16px;">
-                <label class="auth-label" for="batch_year">Angkatan</label>
+            <div>
+                <label class="form-label" for="batch_year">Angkatan</label>
                 <div class="input-field">
                     <input type="number" id="batch_year" name="batch_year" value="{{ f.batch_year or '' }}"
-                           min="2000" max="2100" placeholder="Contoh: 2025" required />
+                           min="2000" max="2100" placeholder="Contoh: 2026" required />
                 </div>
             </div>
-            <div style="margin-bottom:24px;">
-                <label class="auth-label" for="password">Password</label>
+            <div>
+                <label class="form-label" for="password">Password</label>
                 <div class="input-field">
                     <input type="password" id="password" name="password" minlength="6"
                            autocomplete="new-password" required />
                 </div>
-                <p style="font-size:12px; color:var(--color-secondary); margin:4px 0 0;">Minimal 6 karakter.</p>
+                <p class="form-hint">Minimal 6 karakter.</p>
             </div>
-            <button type="submit" class="btn btn-primary btn-lg" style="width:100%; justify-content:center;">
+            <button type="submit" class="btn btn-primary btn-lg" style="width:100%; margin-top:4px;">
                 Buat akun
             </button>
         </form>

@@ -2,38 +2,53 @@
 {% block title %}Mulai Diskusi — {{ space.title }}{% endblock %}
 
 {% block content %}
-<div style="max-width:600px; margin:32px auto; padding:0 24px;">
-    <a href="{{ space_url(space.id, space.title, 'discussion') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Diskusi</a>
-    <div class="card" style="padding:28px; margin-top:12px;">
-        <h1 style="font-size:20px; font-weight:700; margin:0 0 18px;">Buat Topik Diskusi Baru</h1>
+{% set d = draft or {} %}
+<div class="page-wrap-form">
+    <a href="{{ space_url(space.id, space.title, 'discussion') }}" class="back-link">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        Kembali ke Diskusi
+    </a>
+    <div class="card" style="padding:32px;">
+        <h1 class="page-title" style="font-size:22px; margin-bottom:4px;">Buat Topik Diskusi Baru</h1>
+        <p class="page-subtitle" style="margin-top:0; margin-bottom:22px;">Diskusikan materi atau tugas bersama anggota {{ space.title }}.</p>
+
+        {% if error %}
+        <div class="alert-error" role="alert">{{ error }}</div>
+        {% endif %}
 
         <form method="post" action="/spaces/{{ pid(space.id) }}/threads/new" style="display:flex; flex-direction:column; gap:16px;">
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Diskusi *</label>
+                <label class="form-label" for="title">Judul Diskusi <span style="color:var(--color-red);">*</span></label>
                 <div class="input-field">
-                    <input type="text" name="title" placeholder="Apa yang ingin kamu diskusikan?" required />
+                    <input type="text" id="title" name="title" maxlength="300" value="{{ d.get('title', '') }}" placeholder="Apa yang ingin kamu diskusikan?" required />
                 </div>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Isi Diskusi *</label>
-                <div class="input-field">
-                    <textarea name="body" rows="5" placeholder="Jelaskan pertanyaan atau topikmu secara detail..." required></textarea>
+                <label class="form-label" for="body">Isi Diskusi <span style="color:var(--color-red);">*</span></label>
+                <div class="input-field" style="align-items:flex-start;">
+                    <textarea id="body" name="body" rows="5" placeholder="Jelaskan pertanyaan atau topikmu secara detail..." style="resize:vertical; min-height:120px;" required>{{ d.get('body', '') }}</textarea>
                 </div>
             </div>
 
             {% if space.anonymity_mode.value == 'USER_CHOICE' %}
-            <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
-                <input type="checkbox" name="is_anonymous" value="true" />
-                <span>Posting sebagai anonim (<strong>{{ session_user.anonymous_alias or 'Anonim' }}</strong>)</span>
+            <label class="check-card">
+                <input type="checkbox" name="is_anonymous" value="true" {% if d.get('is_anonymous') %}checked{% endif %} />
+                <div>
+                    <p style="font-size:14px; font-weight:600; margin:0 0 2px;">Posting sebagai anonim</p>
+                    <p style="font-size:12px; color:var(--color-secondary); margin:0;">Kamu akan tampil sebagai "{{ session_user.anonymous_alias or 'Anonim' }}"</p>
+                </div>
             </label>
             {% elif space.anonymity_mode.value == 'ANON_ONLY' and not is_admin %}
-            <p style="font-size:12px; color:var(--color-secondary); margin:0;">Mode Space ini adalah <strong>ANON_ONLY</strong>: identitasmu otomatis disamarkan.</p>
+            <p class="form-hint" style="margin-top:0;">Mode Space ini adalah <strong>Mode Anonim</strong>: identitasmu otomatis disamarkan.</p>
             {% else %}
-            <p style="font-size:12px; color:var(--color-secondary); margin:0;">Identitas ditampilkan sesuai aturan Space ({{ space.anonymity_mode.value }}).</p>
+            <p class="form-hint" style="margin-top:0;">Identitas ditampilkan sesuai aturan Space (<strong>{{ anonymity_label(space.anonymity_mode) }}</strong>).</p>
             {% endif %}
 
-            <button type="submit" class="btn btn-primary btn-md" style="justify-content:center;">Kirim Diskusi</button>
+            <div style="display:flex; gap:10px; margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-md" style="flex:1;">Kirim Diskusi</button>
+                <a href="{{ space_url(space.id, space.title, 'discussion') }}" class="btn btn-outline btn-md">Batal</a>
+            </div>
         </form>
     </div>
 </div>
