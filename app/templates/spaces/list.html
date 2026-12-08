@@ -17,7 +17,7 @@
     {% if spaces %}
     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px;">
         {% for sp in spaces %}
-        <a href="/spaces/{{ sp.id }}" class="card" style="padding:20px; text-decoration:none; color:inherit; display:flex; flex-direction:column; justify-content:space-between; transition:border-color .15s;"
+        <a href="{{ space_url(sp.id, sp.title) }}" class="card" style="padding:20px; text-decoration:none; color:inherit; display:flex; flex-direction:column; justify-content:space-between; transition:border-color .15s;"
            onmouseover="this.style.borderColor='var(--color-orange)'" onmouseout="this.style.borderColor='var(--color-border)'">
             <div>
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
