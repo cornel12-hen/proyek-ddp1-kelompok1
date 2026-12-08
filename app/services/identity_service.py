@@ -34,7 +34,7 @@ def resolve_display_name(
     - ANON_ONLY  : selalu alias, kecuali admin Space
     - USER_CHOICE: ikuti flag is_anonymous per postingan
     """
-    real_name = f"{author_full_name} ({author_batch_year})"
+    real_name = f"{author_full_name} ({author_batch_year})" if author_batch_year else author_full_name
 
     if space_anonymity_mode == AnonymityMode.OPEN_ONLY:
         return real_name

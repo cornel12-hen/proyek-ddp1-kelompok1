@@ -12,8 +12,6 @@ Router untuk Forum Publik (Public QnA). {q} = ID publik 6 karakter (app/urls.py)
 - GET/POST /qna/report-*         → Formulir & pengiriman laporan (HTMX endpoint)
 """
 
-import html
-import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
@@ -42,7 +40,9 @@ def _display_name(author: User, is_anonymous: bool) -> str:
     """Resolve display name for public feed (no space anonymity mode here)."""
     if is_anonymous:
         return author.anonymous_alias or generate_alias(author.id)
-    return f"{author.full_name} ({author.batch_year})"
+    if author.batch_year:
+        return f"{author.full_name} ({author.batch_year})"
+    return author.full_name
 
 
 # ─────────────────────────────────────────────
@@ -112,7 +112,7 @@ def qna_feed(request: Request, q: str = "", tag: str = "",
     popular_tags = [
         row.topic_tag for row in
         db.query(PublicQuestion.topic_tag, func.count(PublicQuestion.id))
-        .filter(PublicQuestion.topic_tag.isnot(None))
+        .filter(PublicQuestion.topic_tag.isnot(None), PublicQuestion.topic_tag != "")
         .group_by(PublicQuestion.topic_tag)
         .order_by(func.count(PublicQuestion.id).desc())
         .limit(10).all()
@@ -159,7 +159,12 @@ def ask_submit(
         return RedirectResponse(url="/login", status_code=302)
 
     if not title.strip() or not body.strip():
-        return RedirectResponse(url="/qna/ask", status_code=302)
+        return templates.TemplateResponse("public_qna/ask.html", {
+            "request": request,
+            "session_user": user,
+            "error": "Judul dan detail pertanyaan tidak boleh kosong.",
+            "draft": {"title": title, "body": body, "topic_tag": topic_tag, "is_anonymous": is_anonymous},
+        }, status_code=400)
 
     question = PublicQuestion(
         author_id=user.id,
@@ -450,48 +455,6 @@ def get_report_form(
     return HTMLResponse(f"""
     {_report_icon_button_html(target_type, target_id)}
 
-    <style>
-        /* Default: Mode Terang (tetap seperti yang sudah pas) */
-        #report-modal-box {{
-            background-color: #ffffff;
-            color: #0f172a;
-            border: 1px solid #e2e8f0;
-        }}
-        #report-modal-box .rm-input {{
-            background-color: #f8fafc;
-            color: #0f172a;
-            border: 1px solid #cbd5e1;
-        }}
-        #report-modal-box .rm-divider {{
-            border-color: #e2e8f0;
-        }}
-        #report-modal-box .rm-muted {{
-            color: #64748b;
-        }}
-
-        /* Mode Gelap: Abu-abu gelap netral menyatu dengan card UI */
-        #report-modal-box.is-dark {{
-            background-color: #1c1c1f !important;
-            color: #f4f4f5 !important;
-            border-color: #2e2e32 !important;
-        }}
-        #report-modal-box.is-dark .rm-input {{
-            background-color: #121214 !important;
-            color: #f4f4f5 !important;
-            border-color: #323236 !important;
-        }}
-        #report-modal-box.is-dark .rm-input option {{
-            background-color: #1c1c1f;
-            color: #f4f4f5;
-        }}
-        #report-modal-box.is-dark .rm-divider {{
-            border-color: #2e2e32 !important;
-        }}
-        #report-modal-box.is-dark .rm-muted {{
-            color: #a1a1aa !important;
-        }}
-    </style>
-
     <!-- Backdrop Overlay -->
     <div id="report-modal-backdrop"
          hx-get="/qna/report-cancel/{target_type}/{key}"
@@ -502,19 +465,20 @@ def get_report_form(
         <!-- Kotak Modal Pop-up -->
         <div id="report-modal-box"
              onclick="event.stopPropagation()"
-             style="width:100%; max-width:440px; border-radius:14px; box-shadow:0 20px 40px rgba(0,0,0,0.5); padding:20px; text-align:left; font-family:inherit; transition:background-color 0.2s, color 0.2s, border-color 0.2s;">
+             class="card"
+             style="width:100%; max-width:440px; padding:22px; text-align:left; font-family:inherit; box-shadow:0 20px 40px rgba(0,0,0,0.35);">
 
             <!-- Header Modal -->
-            <div class="rm-divider" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; padding-bottom:10px; border-bottom-width:1px; border-bottom-style:solid;">
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <span style="display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:8px; background:rgba(220,38,38,0.15); color:#ef4444;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--color-border);">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span style="display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:8px; background:rgba(220,38,38,0.14); color:var(--color-red);">
                         <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>
                         </svg>
                     </span>
                     <div>
-                        <div style="font-size:14px; font-weight:700;">Laporkan {jenis_label}</div>
-                        <div class="rm-muted" style="font-size:11px;">Laporan akan diteruskan ke moderator</div>
+                        <div style="font-size:15px; font-weight:700; color:var(--color-ink);">Laporkan {jenis_label}</div>
+                        <div style="font-size:12px; color:var(--color-secondary);">Laporan akan diteruskan ke moderator</div>
                     </div>
                 </div>
                 <button type="button"
@@ -522,8 +486,7 @@ def get_report_form(
                         hx-target="#report-box-{target_type}-{key}"
                         hx-swap="innerHTML"
                         title="Tutup"
-                        class="rm-muted"
-                        style="background:none; border:none; font-size:18px; line-height:1; cursor:pointer; padding:4px 6px; border-radius:6px;">
+                        style="background:none; border:none; font-size:20px; line-height:1; cursor:pointer; padding:4px 8px; border-radius:6px; color:var(--color-secondary);">
                     &times;
                 </button>
             </div>
@@ -532,90 +495,53 @@ def get_report_form(
             <form hx-post="/qna/report/{target_type}/{key}"
                   hx-target="#report-box-{target_type}-{key}"
                   hx-swap="innerHTML"
-                  style="display:flex; flex-direction:column; gap:12px;">
+                  style="display:flex; flex-direction:column; gap:14px;">
 
-                <div style="display:flex; flex-direction:column; gap:5px;">
-                    <label style="font-size:12px; font-weight:600;">
-                        Kategori Pelanggaran <span style="color:#ef4444;">*</span>
+                <div>
+                    <label class="form-label">
+                        Kategori Pelanggaran <span style="color:var(--color-red);">*</span>
                     </label>
-                    <select name="category" required class="rm-input"
-                            style="width:100%; font-size:13px; padding:8px 10px; border-radius:8px; outline:none;">
-                        <option value="" disabled selected>Pilih kategori pelanggaran...</option>
-                        <option value="Spam / Promosi">Spam / Promosi / Iklan</option>
-                        <option value="Ujaran Kebencian / Pelecehan">Ujaran Kebencian / SARA / Pelecehan</option>
-                        <option value="Kecurangan Akademik / Plagiarisme">Kecurangan Akademik / Plagiarisme</option>
-                        <option value="Tidak Relevan / Out of Topic">Tidak Relevan / Out of Topic</option>
-                        <option value="Informasi Palsu / Menyesatkan">Informasi Palsu / Menyesatkan</option>
-                        <option value="Lainnya">Lainnya</option>
-                    </select>
+                    <div class="input-field">
+                        <select name="category" required>
+                            <option value="" disabled selected>Pilih kategori pelanggaran...</option>
+                            <option value="Spam / Promosi">Spam / Promosi / Iklan</option>
+                            <option value="Ujaran Kebencian / Pelecehan">Ujaran Kebencian / SARA / Pelecehan</option>
+                            <option value="Kecurangan Akademik / Plagiarisme">Kecurangan Akademik / Plagiarisme</option>
+                            <option value="Tidak Relevan / Out of Topic">Tidak Relevan / Out of Topic</option>
+                            <option value="Informasi Palsu / Menyesatkan">Informasi Palsu / Menyesatkan</option>
+                            <option value="Lainnya">Lainnya</option>
+                        </select>
+                    </div>
                 </div>
 
-                <div style="display:flex; flex-direction:column; gap:5px;">
-                    <label style="font-size:12px; font-weight:600;">
+                <div>
+                    <label class="form-label">
                         Keterangan Tambahan
                     </label>
-                    <textarea name="details" rows="4" maxlength="280" class="rm-input"
-                              placeholder="Jelaskan detail laporanmu secara leluasa di sini (maks. 280 karakter)..."
-                              style="width:100%; box-sizing:border-box; font-size:13px; padding:8px 10px; border-radius:8px; outline:none; resize:vertical; font-family:inherit;"></textarea>
+                    <div class="input-field" style="align-items:flex-start;">
+                        <textarea name="details" rows="4" maxlength="280"
+                                  placeholder="Jelaskan detail laporanmu secara leluasa di sini (maks. 280 karakter)..."
+                                  style="resize:vertical;"></textarea>
+                    </div>
                 </div>
 
                 <!-- Tombol Aksi -->
-                <div class="rm-divider" style="display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; padding-top:10px; border-top-width:1px; border-top-style:solid;">
+                <div style="display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; padding-top:12px; border-top:1px solid var(--color-border);">
                     <button type="button"
                             hx-get="/qna/report-cancel/{target_type}/{key}"
                             hx-target="#report-box-{target_type}-{key}"
                             hx-swap="innerHTML"
-                            class="rm-muted rm-divider"
-                            style="font-size:12px; font-weight:500; padding:7px 14px; border-width:1px; border-style:solid; border-radius:8px; background:transparent; cursor:pointer;">
+                            class="btn btn-ghost btn-sm"
+                            style="border:1px solid var(--color-border);">
                         Batal
                     </button>
-                    <button type="submit"
-                            style="font-size:12px; font-weight:600; padding:7px 16px; border:none; border-radius:8px; background:#dc2626; color:#ffffff; cursor:pointer;">
+                    <button type="submit" class="btn btn-destructive btn-sm">
                         Kirim Laporan
                     </button>
                 </div>
             </form>
         </div>
     </div>
-
-    <script>
-        (function() {{
-            function syncModalTheme() {{
-                const box = document.getElementById('report-modal-box');
-                if (!box) return;
-
-                // Cek semua kemungkinan indikator dark mode di halaman
-                const htmlEl = document.documentElement;
-                const bodyEl = document.body;
-                const hasDarkAttr =
-                    htmlEl.classList.contains('dark') ||
-                    bodyEl.classList.contains('dark') ||
-                    htmlEl.getAttribute('data-theme') === 'dark' ||
-                    bodyEl.getAttribute('data-theme') === 'dark' ||
-                    localStorage.getItem('theme') === 'dark';
-
-                // Cek juga kecerahan warna teks/latar aktual di halaman
-                const textColor = getComputedStyle(bodyEl).color;
-                const textRgb = textColor.match(/\\d+/g);
-                const isLightText = textRgb
-                    ? ((parseInt(textRgb[0]) * 299 + parseInt(textRgb[1]) * 587 + parseInt(textRgb[2]) * 114) / 1000) > 160
-                    : false;
-
-                if (hasDarkAttr || isLightText) {{
-                    box.classList.add('is-dark');
-                }} else {{
-                    box.classList.remove('is-dark');
-                }}
-            }}
-
-            syncModalTheme();
-
-            // Pantau langsung jika user klik tombol Matahari/Bulan saat modal sedang terbuka
-            const observer = new MutationObserver(syncModalTheme);
-            observer.observe(document.documentElement, {{ attributes: true, attributeFilter: ['class', 'data-theme', 'style'] }});
-            observer.observe(document.body, {{ attributes: true, attributeFilter: ['class', 'data-theme', 'style'] }});
-        }})();
-    </script>
     """)
 
 @router.get("/report-cancel/{target_type}/{target_key}", response_class=HTMLResponse)

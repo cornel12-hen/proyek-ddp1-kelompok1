@@ -2,56 +2,75 @@
 {% block title %}Buat Quiz — {{ space.title }}{% endblock %}
 
 {% block content %}
-<div style="max-width:680px; margin:32px auto; padding:0 24px;">
-    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Checkpoint</a>
-    <div class="card" style="padding:28px; margin-top:12px;">
-        <h1 style="font-size:20px; font-weight:700; margin:0 0 16px;">Buat Quiz Checkpoint</h1>
+<div class="page-wrap-narrow" style="max-width:680px;">
+    <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" class="back-link">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        Kembali ke Checkpoint
+    </a>
+    <div class="card" style="padding:32px;">
+        <h1 class="page-title" style="font-size:22px; margin-bottom:4px;">Buat Quiz Checkpoint</h1>
+        <p class="page-subtitle" style="margin-top:0; margin-bottom:22px;">Buat kuis interaktif langsung di web atau tautkan ke Google Form / Quizizz.</p>
 
         {% if error %}
-        <div style="background:#FEF2F2; color:var(--color-red); padding:10px 14px; border-radius:var(--radius-md); font-size:13px; margin-bottom:16px;">{{ error }}</div>
+        <div class="alert-error" role="alert">{{ error }}</div>
         {% endif %}
 
         <form method="post" action="/spaces/{{ pid(space.id) }}/quizzes/create" style="display:flex; flex-direction:column; gap:16px;">
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Judul Quiz *</label>
+                <label class="form-label" for="title">Judul Quiz <span style="color:var(--color-red);">*</span></label>
                 <div class="input-field">
-                    <input type="text" name="title" maxlength="200" placeholder="Contoh: Checkpoint Pekan 4 - Fungsi & Rekursi" value="{{ form.title or '' }}" required />
+                    <input type="text" id="title" name="title" maxlength="200" placeholder="Contoh: Checkpoint Pekan 4 - Fungsi & Rekursi" value="{{ form.title or '' }}" required />
                 </div>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Deskripsi</label>
+                <label class="form-label" for="description">Deskripsi</label>
                 <div class="input-field">
-                    <input type="text" name="description" placeholder="Instruksi singkat pengerjaan..." value="{{ form.description or '' }}" />
+                    <input type="text" id="description" name="description" placeholder="Instruksi singkat pengerjaan..." value="{{ form.description or '' }}" />
                 </div>
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Tipe Quiz</label>
+                <label class="form-label" for="quiz_type">Tipe Quiz</label>
                 <div class="input-field">
-                    <select name="quiz_type">
-                        <option value="NATIVE">NATIVE (Kerjakan langsung di web dengan soal JSON)</option>
+                    <select id="quiz_type" name="quiz_type" onchange="syncQuizTypeFields()">
+                        <option value="NATIVE" {% if form.quiz_type != 'EXTERNAL' %}selected{% endif %}>NATIVE (Kerjakan langsung di web dengan soal JSON)</option>
                         <option value="EXTERNAL" {% if form.quiz_type == 'EXTERNAL' %}selected{% endif %}>EXTERNAL (Tautan ke Google Form / Quizizz)</option>
                     </select>
                 </div>
             </div>
 
-            <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Link Eksternal (Jika pilih EXTERNAL)</label>
+            <div id="external-url-group">
+                <label class="form-label" for="external_url">Link Eksternal <span style="color:var(--color-red);">*</span></label>
                 <div class="input-field">
-                    <input type="url" name="external_url" placeholder="https://forms.gle/..." value="{{ form.external_url or '' }}" />
+                    <input type="url" id="external_url" name="external_url" placeholder="https://forms.gle/..." value="{{ form.external_url or '' }}" />
                 </div>
             </div>
 
-            <div>
-                <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px;">Daftar Soal JSON (Jika pilih NATIVE)</label>
-                <div class="input-field">
-                    <textarea name="questions_json" rows="10" style="font-family:monospace; font-size:12px;">{{ sample_json }}</textarea>
+            <div id="questions-json-group">
+                <label class="form-label" for="questions_json">Daftar Soal JSON <span style="color:var(--color-red);">*</span></label>
+                <div class="input-field" style="align-items:flex-start;">
+                    <textarea id="questions_json" name="questions_json" rows="10" style="font-family:monospace; font-size:12px; resize:vertical;">{{ sample_json }}</textarea>
                 </div>
+                <p class="form-hint">Gunakan array JSON dengan field <code>question</code> dan <code>answers</code> (kosongkan <code>answers</code> untuk soal esai).</p>
             </div>
 
-            <button type="submit" class="btn btn-primary btn-md" style="justify-content:center;">Simpan Quiz</button>
+            <div style="display:flex; gap:10px; margin-top:4px;">
+                <button type="submit" class="btn btn-primary btn-md" style="flex:1;">Simpan Quiz</button>
+                <a href="{{ space_url(space.id, space.title, 'checkpoint') }}" class="btn btn-outline btn-md">Batal</a>
+            </div>
         </form>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function syncQuizTypeFields() {
+        var type = document.getElementById('quiz_type').value;
+        document.getElementById('external-url-group').style.display = type === 'EXTERNAL' ? 'block' : 'none';
+        document.getElementById('questions-json-group').style.display = type === 'NATIVE' ? 'block' : 'none';
+    }
+    syncQuizTypeFields();
+</script>
 {% endblock %}

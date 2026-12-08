@@ -233,8 +233,10 @@ def login_page(request: Request, error: str = None, db: Session = Depends(get_db
     Jika Supabase dikonfigurasi, tampilkan tombol Google OAuth.
     Jika tidak, tampilkan form username+password.
     """
-    if request.session.get("user_id"):
+    if _get_user(request, db):
         return RedirectResponse(url="/qna", status_code=302)
+    if "user_id" in request.session:
+        request.session.pop("user_id", None)
 
     error_messages = {
         "oauth_failed": "Login Google gagal. Coba lagi.",
@@ -266,6 +268,7 @@ def login_submit(
             "supabase_enabled": supabase is not None,
             "error": "Username atau password salah.",
             "username": username,
+            "allowed_domain": ALLOWED_DOMAIN,
         }, status_code=401)
 
     request.session["user_id"] = user.id
@@ -279,8 +282,10 @@ def register_page(request: Request, db: Session = Depends(get_db)):
     Jika Supabase aktif, sembunyikan halaman ini karena
     registrasi dilakukan otomatis lewat Google OAuth.
     """
-    if request.session.get("user_id"):
+    if _get_user(request, db):
         return RedirectResponse(url="/qna", status_code=302)
+    if "user_id" in request.session:
+        request.session.pop("user_id", None)
     if supabase:
         # Supabase aktif: tidak perlu register manual
         return RedirectResponse(url="/login", status_code=302)

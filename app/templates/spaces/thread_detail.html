@@ -2,49 +2,66 @@
 {% block title %}{{ thread.title }} — Diskusi Space{% endblock %}
 
 {% block content %}
-<div style="max-width:760px; margin:28px auto; padding:0 24px;">
-    <a href="{{ space_url(space.id, space.title, 'discussion') }}" style="font-size:13px; color:var(--color-secondary); text-decoration:none;">← Kembali ke Tab Discussion</a>
+<div class="page-wrap-narrow">
+    <a href="{{ space_url(space.id, space.title, 'discussion') }}" class="back-link">
+        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        Kembali ke Tab Discussion
+    </a>
 
     <!-- Thread Utama -->
-    <div class="card" style="padding:24px; margin-top:12px; margin-bottom:20px;">
-        <h1 style="font-size:22px; font-weight:700; margin:0 0 8px;">{{ thread.title }}</h1>
+    <div class="card" style="padding:24px; margin-bottom:24px;">
+        <h1 style="font-size:22px; font-weight:700; margin:0 0 8px; line-height:1.3;">{{ thread.title }}</h1>
         <p style="font-size:12px; color:var(--color-secondary); margin:0 0 16px;">
-            Oleh <strong>{{ thread_author_name }}</strong> • {{ thread.created_at.strftime('%d %b %Y, %H:%M') }}
+            Oleh <strong style="color:var(--color-ink);">{{ thread_author_name }}</strong> &middot; {{ thread.created_at.strftime('%d %b %Y, %H:%M') }}
         </p>
         <div class="divider" style="margin-bottom:16px;"></div>
-        <p style="font-size:15px; line-height:1.6; margin:0; white-space:pre-line;">{{ thread.body }}</p>
+        <p style="font-size:15px; color:var(--color-ink); line-height:1.6; margin:0; white-space:pre-line;">{{ thread.body }}</p>
     </div>
 
     <!-- Daftar Balasan -->
-    <h2 style="font-size:16px; font-weight:700; margin:0 0 12px;">Balasan ({{ replies|length }})</h2>
-    <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:24px;">
-        {% for rep in replies %}
-        <div class="card" style="padding:16px 20px;">
-            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--color-secondary); margin-bottom:8px;">
-                <strong>{{ rep.display_name }}</strong>
-                <span>{{ rep.created_at.strftime('%d %b %Y, %H:%M') }}</span>
-            </div>
-            <p style="font-size:14px; margin:0; line-height:1.5; white-space:pre-line;">{{ rep.body }}</p>
-        </div>
-        {% else %}
-        <p style="font-size:13px; color:var(--color-secondary);">Belum ada balasan.</p>
-        {% endfor %}
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
+        <h2 style="font-size:16px; font-weight:700; margin:0;">Balasan ({{ replies|length }})</h2>
+        <div class="divider" style="flex:1;"></div>
     </div>
 
-    <!-- Form Tambah Balasan -->
-    <div class="card" style="padding:20px;">
-        <h3 style="font-size:15px; font-weight:700; margin:0 0 12px;">Tulis Balasan</h3>
-        <form method="post" action="/spaces/{{ pid(space.id) }}/threads/{{ pid(thread.id) }}/reply" style="display:flex; flex-direction:column; gap:12px;">
-            <div class="input-field">
-                <textarea name="body" rows="3" placeholder="Tulis tanggapanmu..." required></textarea>
+    {% if replies %}
+    <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:28px;">
+        {% for rep in replies %}
+        <div class="card" style="padding:18px 20px;">
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:12px; color:var(--color-secondary); margin-bottom:8px;">
+                <strong style="color:var(--color-ink);">{{ rep.display_name }}</strong>
+                <span>{{ rep.created_at.strftime('%d %b %Y, %H:%M') }}</span>
             </div>
-            {% if space.anonymity_mode.value == 'USER_CHOICE' %}
-            <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
-                <input type="checkbox" name="is_anonymous" value="true" />
-                <span>Balas sebagai anonim ({{ session_user.anonymous_alias or 'Anonim' }})</span>
-            </label>
-            {% endif %}
-            <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start;">Kirim Balasan</button>
+            <p style="font-size:14px; color:var(--color-ink); margin:0; line-height:1.55; white-space:pre-line;">{{ rep.body }}</p>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:36px 20px; margin-bottom:28px;">
+        <p class="empty-state-desc">Belum ada balasan. Jadilah yang pertama menanggapi diskusi ini!</p>
+    </div>
+    {% endif %}
+
+    <!-- Form Tambah Balasan -->
+    <div class="card" style="padding:24px;">
+        <h3 style="font-size:16px; font-weight:700; margin:0 0 14px;">Tulis Balasan</h3>
+        <form method="post" action="/spaces/{{ pid(space.id) }}/threads/{{ pid(thread.id) }}/reply" style="display:flex; flex-direction:column; gap:14px;">
+            <div class="input-field" style="align-items:flex-start;">
+                <textarea name="body" rows="4" placeholder="Tulis tanggapanmu..." style="resize:vertical; min-height:96px;" required></textarea>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+                <div>
+                    {% if space.anonymity_mode.value == 'USER_CHOICE' %}
+                    <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--color-secondary); cursor:pointer;">
+                        <input type="checkbox" name="is_anonymous" value="true" style="width:16px; height:16px; accent-color:var(--color-orange);" />
+                        <span>Balas sebagai anonim ({{ session_user.anonymous_alias or 'Anonim' }})</span>
+                    </label>
+                    {% elif space.anonymity_mode.value == 'ANON_ONLY' and not is_admin %}
+                    <span style="font-size:12px; color:var(--color-secondary);">Balasan dikirim secara anonim.</span>
+                    {% endif %}
+                </div>
+                <button type="submit" class="btn btn-primary btn-md">Kirim Balasan</button>
+            </div>
         </form>
     </div>
 </div>
