@@ -4,3 +4,6 @@ __pycache__/
 *.py[cod]
 .env
 *.db
+# File materi yang diunggah saat dev lokal
+app/uploads/
+app/static/uploads/
