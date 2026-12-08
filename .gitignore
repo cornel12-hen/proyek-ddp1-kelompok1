@@ -5,6 +5,10 @@ __pycache__/
 .env
 *.db
 _demo_video/
+.kiro
 # File materi yang diunggah saat dev lokal
 app/uploads/
 app/static/uploads/
+instruction.md
+Project_Overview.md
+Video_Script.md
