@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Pertanyaan & Jawabanku — CLS{% endblock %}
+{% block content %}
+<div style="max-width:720px; margin:0 auto; padding:40px 16px;">
+
+    <!-- Header -->
+    <div style="margin-bottom:24px;">
+        <h1 style="font-size:28px; font-weight:700; margin:0 0 6px;">Pertanyaan &amp; Jawabanku</h1>
+        <p style="font-size:14px; color:var(--color-secondary); margin:0;">
+            Semua yang pernah kamu tulis di Forum Publik, termasuk yang kamu kirim secara anonim. Hanya kamu yang melihat halaman ini.
+        </p>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tab-bar" style="margin-bottom:20px;">
+        <a href="/qna/saya/aktivitas?tab=pertanyaan" class="tab-item {% if tab == 'pertanyaan' %}active{% endif %}">
+            Pertanyaanku ({{ question_total }})
+        </a>
+        <a href="/qna/saya/aktivitas?tab=jawaban" class="tab-item {% if tab == 'jawaban' %}active{% endif %}">
+            Jawabanku ({{ reply_total }})
+        </a>
+    </div>
+
+    {% if tab == 'pertanyaan' %}
+
+        {% if questions %}
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            {% for q, reply_count in questions %}
+            <a href="/qna/{{ q.id }}" class="card" style="display:block; padding:20px; text-decoration:none; color:inherit;">
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                    {% if q.topic_tag %}<span class="tag tag-subject">{{ q.topic_tag }}</span>{% endif %}
+                    {% if q.is_anonymous %}<span class="tag tag-gray">Anonim</span>{% endif %}
+                </div>
+                <h3 style="font-size:16px; font-weight:700; margin:0 0 6px; line-height:1.35;">{{ q.title }}</h3>
+                <p style="font-size:14px; color:var(--color-secondary); margin:0 0 12px; line-height:1.5;">{{ q.body|truncate(160) }}</p>
+                <div style="display:flex; align-items:center; gap:16px; font-size:12px; color:var(--color-secondary);">
+                    <span>{{ q.upvote_count }} upvote</span>
+                    <span>{{ reply_count }} jawaban</span>
+                    <span>{{ q.created_at.strftime('%d %b %Y') }}</span>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="card" style="text-align:center; padding:56px 16px;">
+            <h3 style="font-size:18px; font-weight:700; margin:0 0 8px;">Kamu belum mengajukan pertanyaan</h3>
+            <p style="font-size:14px; color:var(--color-secondary); margin:0 0 20px;">Tanya apa saja, boleh anonim.</p>
+            <a href="/qna/ask" class="btn btn-primary btn-md">Ajukan pertanyaan</a>
+        </div>
+        {% endif %}
+
+    {% else %}
+
+        {% if replies %}
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            {% for rep, q_title in replies %}
+            <a href="/qna/{{ rep.question_id }}" class="card" style="display:block; padding:20px; text-decoration:none; color:inherit;">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; font-size:12px; color:var(--color-secondary);">
+                    <span>Menjawab pertanyaan:</span>
+                    <strong style="color:var(--color-ink);">{{ q_title|truncate(80) }}</strong>
+                    {% if rep.is_anonymous %}<span class="tag tag-gray">Anonim</span>{% endif %}
+                </div>
+                <p style="font-size:14px; margin:0 0 12px; line-height:1.55;">{{ rep.body|truncate(220) }}</p>
+                <div style="display:flex; align-items:center; gap:16px; font-size:12px; color:var(--color-secondary);">
+                    <span>{{ rep.upvote_count }} upvote</span>
+                    <span>{{ rep.created_at.strftime('%d %b %Y') }}</span>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="card" style="text-align:center; padding:56px 16px;">
+            <h3 style="font-size:18px; font-weight:700; margin:0 0 8px;">Kamu belum menjawab pertanyaan</h3>
+            <p style="font-size:14px; color:var(--color-secondary); margin:0 0 20px;">Cari pertanyaan yang bisa kamu bantu jawab.</p>
+            <a href="/qna" class="btn btn-primary btn-md">Lihat pertanyaan</a>
+        </div>
+        {% endif %}
+
+    {% endif %}
+</div>
+{% endblock %}
